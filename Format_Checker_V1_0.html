@@ -1,0 +1,51 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Identification du format d'image V1.0</title><style>:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#202b3a;background:#f4f6fa}*{box-sizing:border-box}body{margin:0;padding:22px;max-width:1000px;margin:auto}h1{font-size:1.55rem;margin:0 0 8px}p{color:#637184;line-height:1.45}.panel{background:white;border:1px solid #e2e7ef;border-radius:15px;padding:20px;margin:18px 0;box-shadow:0 2px 8px #1b294008}.button{display:inline-block;background:#2055d5;color:white;padding:13px 18px;border-radius:9px;font-weight:700;cursor:pointer}input[type=file]{position:absolute;width:1px;height:1px;opacity:0}table{width:100%;border-collapse:collapse}td{padding:12px 8px;border-bottom:1px solid #e9edf3;overflow-wrap:anywhere}td:first-child{width:37%;color:#59687c}td:last-child{font-weight:600}.status{padding:12px;border-radius:8px;margin-top:14px;font-weight:650}.ok{background:#e8f7ed;color:#147a42}.bad{background:#fce9e8;color:#b12e2a}.warn{background:#fff4df;color:#96600d}.muted{background:#edf1f7;color:#53657d}#preview{max-width:100%;max-height:330px;object-fit:contain;border:1px solid #e5e8ed;border-radius:8px;margin-top:14px;display:none}small{color:#65748a}code{font-size:.9em}@media(max-width:550px){body{padding:14px}.panel{padding:14px}td{padding:10px 5px}}</style></head><body><h1>Identification du format d’image <small>V1.0</small></h1><p>Détecte le format réel d’un fichier à partir de son contenu, et le compare à son extension. Fonctionne localement, sans transfert sur Internet.</p><section class="panel"><label class="button" for="file">📁 Choisir une image</label><input id="file" type="file" accept="image/*,.svg,.avif,.heic,.heif,.tif,.tiff,.ico,.bmp,.webp,.jpg,.jpeg,.png,.gif,.jxl,.jp2,.psd,.pdf,.apng,.jfif,.svgz"><p id="message">Aucun fichier sélectionné.</p></section><section class="panel" id="result" hidden><table><tbody><tr><td>Nom du fichier</td><td id="name"></td></tr><tr><td>Extension annoncée</td><td id="extension"></td></tr><tr><td>Format réel détecté</td><td id="format"></td></tr><tr><td>Type déclaré par Android</td><td id="mime"></td></tr><tr><td>Taille</td><td id="size"></td></tr></tbody></table><div id="status" class="status"></div><img id="preview" alt="Aperçu de l’image"><p><small>La détection utilise les signatures binaires (« magic bytes »), ou le contenu XML pour SVG. Les formats non reconnus sont signalés sans conclusion de conformité. Les extensions JPEG (.jpg, .jpeg, .jfif), TIFF (.tif, .tiff), HEIF (.heic, .heif selon le contenu) et APNG (.png) peuvent avoir plusieurs variantes.</small></p></section><script>
+'use strict';
+const $=id=>document.getElementById(id);let currentUrl=null;
+function starts(b,a,o=0){return a.every((v,i)=>b[o+i]===v)}
+function ascii(b,o,n){return Array.from(b.slice(o,o+n),v=>String.fromCharCode(v)).join('')}
+function detect(b,txt){
+ if(starts(b,[0x89,80,78,71,13,10,26,10]))return {format:'PNG',ext:['png','apng']};
+ if(starts(b,[0xff,0xd8,0xff]))return {format:'JPEG',ext:['jpg','jpeg','jpe','jfif']};
+ if(ascii(b,0,6)==='GIF87a'||ascii(b,0,6)==='GIF89a')return {format:'GIF',ext:['gif']};
+ if(ascii(b,0,4)==='RIFF'&&ascii(b,8,4)==='WEBP')return {format:'WebP',ext:['webp']};
+ if(ascii(b,0,2)==='BM')return {format:'BMP',ext:['bmp','dib']};
+ if(starts(b,[73,73,42,0])||starts(b,[77,77,0,42])||starts(b,[73,73,43,0])||starts(b,[77,77,0,43]))return {format:'TIFF',ext:['tif','tiff']};
+ if(starts(b,[0,0,1,0]))return {format:'ICO',ext:['ico']};
+ if(starts(b,[0,0,2,0]))return {format:'CUR (curseur)',ext:['cur']};
+ if(ascii(b,0,4)==='8BPS')return {format:'Photoshop PSD',ext:['psd']};
+ if(ascii(b,0,4)==='%PDF')return {format:'PDF (document, pas une image bitmap)',ext:['pdf']};
+ if(starts(b,[0,0,0,12,74,80,32,32,13,10,135,10])||ascii(b,4,4)==='jP  ')return {format:'JPEG 2000',ext:['jp2','j2k','jpf','jpx']};
+ if(starts(b,[0xff,0x0a])||ascii(b,4,4)==='JXL ')return {format:'JPEG XL',ext:['jxl']};
+ if(ascii(b,4,4)==='ftyp'){
+   const brand=ascii(b,8,4);const compatibles=ascii(b,8,Math.min(64,b.length-8));
+   if(brand==='avif'||brand==='avis'||compatibles.includes('avif')||compatibles.includes('avis'))return {format:'AVIF',ext:['avif']};
+   if(['heic','heix','hevc','hevx','heim','heis','hevm','hevs'].some(s=>compatibles.includes(s)))return {format:'HEIC (HEIF)',ext:['heic','heif']};
+   if(['mif1','msf1'].some(s=>compatibles.includes(s)))return {format:'HEIF',ext:['heif','heic']};
+   return {format:'Conteneur ISO BMFF ('+brand+')',ext:[],unknown:true};
+ }
+ const cleaned=txt.replace(/^\uFEFF/,'').trimStart();
+ if(/^(?:<\?xml\b[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE\s+svg\b[\s\S]*?>\s*)?<svg(?:\s|>)/i.test(cleaned))return {format:'SVG (image vectorielle XML)',ext:['svg']};
+ if(starts(b,[31,139]))return {format:'GZIP (éventuellement SVGZ compressé)',ext:[],unknown:true};
+ return {format:'Non reconnu',ext:[],unknown:true};
+}
+$('file').addEventListener('change',async e=>{
+ const file=e.target.files?.[0];if(!file)return;
+ $('result').hidden=true;$('message').textContent='Analyse en cours…';
+ if(currentUrl){URL.revokeObjectURL(currentUrl);currentUrl=null;}
+ try{
+  const head=new Uint8Array(await file.slice(0,256).arrayBuffer());
+  let txt='';if(head[0]===60||head[0]===239||head[0]===32||head[0]===10||head[0]===13)txt=await file.slice(0,16384).text();
+  const d=detect(head,txt),ext=(file.name.match(/\.([^.]+)$/)?.[1]||'').toLowerCase();
+  $('name').textContent=file.name;$('extension').textContent=ext?'.'+ext:'Aucune';$('format').textContent=d.format;$('mime').textContent=file.type||'Non renseigné';$('size').textContent=new Intl.NumberFormat('fr-FR').format(file.size)+' octets';
+  const status=$('status');
+  if(d.unknown){status.className='status warn';status.textContent='⚠ Format non identifié avec certitude : conformité indéterminée.';}
+  else if(d.ext.includes(ext)){status.className='status ok';status.textContent='✓ Conforme : extension compatible avec le format réel.';}
+  else{status.className='status bad';status.textContent='✖ Anomalie : extension incompatible avec le format détecté.';}
+  $('result').hidden=false;$('message').textContent='Analyse terminée.';
+  const preview=$('preview');preview.style.display='none';preview.removeAttribute('src');
+  if(['PNG','JPEG','GIF','WebP','BMP','SVG (image vectorielle XML)','AVIF','HEIC (HEIF)'].includes(d.format)){
+    currentUrl=URL.createObjectURL(file);preview.src=currentUrl;preview.onload=()=>{preview.style.display='block'};preview.onerror=()=>{preview.style.display='none'};
+  }
+ }catch(err){$('message').textContent='Erreur de lecture : '+err.message;}
+});
+</script></body></html>
