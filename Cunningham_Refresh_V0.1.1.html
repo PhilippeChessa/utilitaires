@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cunningham Refresh V0.1.1</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f9;--panel:#fff;--ink:#17263a;--sub:#607189;--line:#d5dde7;--primary:#1757a6;--ok:#167143;--warn:#946000;--err:#b52832}
+@media(prefers-color-scheme:dark){:root{--bg:#111923;--panel:#1b2634;--ink:#e7edf5;--sub:#a6b5c8;--line:#34465b;--primary:#7cb2ff;--ok:#71d99b;--warn:#f0bb58;--err:#ff8484}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{width:min(920px,100%);margin:auto;padding:20px}h1{font-size:clamp(25px,4vw,36px);line-height:1.15;margin:0}header{margin:12px 0 24px}header p{color:var(--sub);margin:8px 0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:16px}
+h2{font-size:19px;margin:0 0 12px}label{display:block;font-weight:650;margin-top:12px}input{width:100%;margin-top:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;padding:10px;font:inherit}
+button{border:1px solid var(--line);border-radius:8px;padding:11px 16px;font:inherit;font-weight:650;background:var(--panel);color:var(--ink);cursor:pointer}button.primary{background:#1757a6;color:#fff;border-color:#1757a6}button:disabled{opacity:.45;cursor:default}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.muted{color:var(--sub);font-size:14px}.status{border-left:4px solid var(--primary);padding:10px 12px;margin:12px 0;white-space:pre-wrap;background:var(--bg);overflow-wrap:anywhere}.ok{color:var(--ok)}.warn{color:var(--warn)}.error{color:var(--err)}table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:9px 5px;text-align:left}th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:right;font-variant-numeric:tabular-nums}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;background:var(--bg);padding:12px;font-size:13px;border-radius:8px}progress{width:100%;height:12px}details{margin-top:12px}summary{cursor:pointer;color:var(--sub)}
+@media(max-width:500px){main{padding:10px}section{padding:14px}button{flex:1}th,td{font-size:12px;padding:7px 3px}}
+</style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<main>
+<header><h1>Cunningham Refresh <small class="muted">V0.1.1</small></h1><p>Actualisation des signatures SHA-256 et de l’index E2.</p></header>
+<section>
+<h2>Google Drive</h2>
+<label for="client">Client ID OAuth Google</label>
+<input id="client" type="text" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com">
+<label for="folder">ID du dossier Drive</label>
+<input id="folder" type="text" autocomplete="off" spellcheck="false" placeholder="ID ou lien du dossier Details_UltraCalc">
+<details><summary>Paramètre de récupération</summary>
+<label for="source">Millésime source si l’index est absent (ex. 1126)</label>
+<input id="source" type="text" autocomplete="off" spellcheck="false" placeholder="Laisser vide normalement">
+<p class="muted">Le millésime de l’index existant est conservé. En l’absence d’index, renseigner le millésime source.</p></details>
+<p class="muted">Autorisation Drive en lecture/écriture requise pour actualiser les fichiers existants. Le jeton reste en mémoire. Seuls les identifiants de configuration sont mémorisés dans ce navigateur.</p>
+<div class="actions"><button id="connect" class="primary">Connecter Google Drive</button><button id="disconnect" disabled>Déconnecter</button></div>
+<div class="status" id="auth" role="status">Non connecté.</div>
+</section>
+<section>
+<h2>Actualisation</h2>
+<p class="muted">Arrêter Factorizer et attendre la fin de la synchronisation Drive avant de lancer Refresh. Les 16 fichiers E sont uniquement lus. Aucune validation mathématique n’est effectuée.</p>
+<div class="actions"><button id="scan" class="primary" disabled>Analyser le dossier</button><button id="publish" disabled>Actualiser les métadonnées</button></div>
+<div class="status" id="status" role="status" aria-live="polite">En attente de connexion.</div><progress id="progress" value="0" max="1"></progress>
+<div id="result" hidden><table><thead><tr><th>Table E</th><th>Exposants</th><th>Octets</th><th>Signature</th></tr></thead><tbody id="rows"></tbody></table><p id="summary"></p></div>
+</section>
+<section>
+<h2>Rapport d’exécution</h2>
+<pre id="log" aria-live="off">Aucune opération.</pre>
+<div class="actions"><button id="download" disabled>Rapport TXT</button></div>
+</section>
+</main>
+<script>
+"use strict";
+const VERSION = "0.1.1";
+const BASES = [2,3,5,6,7,10,11,12];
+const NAMES = BASES.flatMap(base => ["-","+"].map(sign => base + sign + "E.txt"));
+const INDEX = "Cunningham_Index_E.json";
+const AUX = [...NAMES.map(n => n + ".sha"), INDEX, INDEX + ".sha"];
+const SCOPE = "https://www.googleapis.com/auth/drive";
+const ENC = new TextEncoder();
+const DEC = new TextDecoder("utf-8", {fatal:true});
+const FIELDS = "id,name,mimeType,parents,trashed,size,version,modifiedTime,md5Checksum,capabilities(canEdit,canAddChildren)";
+const STORE = "CunninghamRefresh.V1.";
+function fail(message) { throw new Error(message); }
+function bytes(text) { return ENC.encode(text); }
+function equal(a,b) { return a.length === b.length && a.every((v,i) => v === b[i]); }
+async function sha256(data) {
+	if (!globalThis.crypto?.subtle) fail("SHA-256 indisponible : ouvrir la page en HTTPS ou localhost.");
+	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)), v=>v.toString(16).padStart(2,"0")).join("").toUpperCase();
+}
+function signature(name,data,hash) {
+	return bytes("CHECK_FILE\r\nFILE="+name+"\r\nSIZE="+data.length+"\r\nSHA256="+hash.toUpperCase()+"\r\n");
+}
+function exponents(name,data) {
+	const list = [];
+	let current = 0;
+	for (const [i,line] of DEC.decode(data).split(/\r\n|\n|\r/).entries()) {
+		if (!line.trim()) continue;
+		const m = /^([ 0-9]{5})(   | \* )(.+)$/.exec(line);
+		if (!m || !m[3].trim()) fail(name+" : structure invalide ligne "+(i+1));
+		const field = m[1].trim();
+		if (!field) {
+			if (!current || m[2] !== "   ") fail(name+" : continuation sans exposant ligne "+(i+1));
+			continue;
+		}
+		if (!/^\d+$/.test(field)) fail(name+" : exposant invalide ligne "+(i+1));
+		const n = Number(field);
+		if (n <= current || n > 99999) fail(name+" : exposant non croissant ou hors format ligne "+(i+1));
+		list.push(n);
+		current = n;
+	}
+	if (!list.length) fail(name+" : table vide.");
+	return list;
+}
+async function entry(name,data) {
+	const ns = exponents(name,data);
+	let i=1;
+	while(i<ns.length && ns[i]===ns[i-1]+1) i++;
+	const match = /^(\d+)([+-])E\.txt$/.exec(name);
+	return {base:Number(match[1]),sign:match[2],file:name,minExponent:ns[0],regularEnd:ns[i-1],regularStep:1,maxExponent:ns.at(-1),count:ns.length,additionalExponents:ns.slice(i),size:data.length,sha256:await sha256(data)};
+}
+function readIndex(old,source) {
+	if (!old) {
+		if (!/^\d{4}$/.test(source)) fail("Index absent : renseigner le millésime source (4 chiffres) avant l’analyse.");
+		return {schemaVersion:2,sourceVersion:source,solverVersion:"0.4.0",tables:[]};
+	}
+	let root;
+	try { root=JSON.parse(DEC.decode(old)); } catch(_) {
+		fail("Index existant illisible : corriger son JSON ou le retirer après l’avoir conservé, puis saisir le millésime.");
+	}
+	if (!root || root.schemaVersion!==2 || typeof root.solverVersion!=="string" || typeof root.sourceVersion!=="string") fail("Index non conforme E2 : schemaVersion, sourceVersion ou solverVersion absent.");
+	return root;
+}
+function equivalentIndex(root,entries) {
+	if (!Array.isArray(root.tables)||root.tables.length!==entries.length) return false;
+	const map = new Map(root.tables.map(e=>[e?.file,e]));
+	return entries.every(e=>{
+		const previous=map.get(e.file);
+		if(!previous || typeof previous.sha256!=="string")return false;
+		return Object.keys(e).every(k=>k==="sha256"?previous[k].toUpperCase()===e[k]:JSON.stringify(previous[k])===JSON.stringify(e[k]));
+	});
+}
+function retainSignature(previous,expected) {
+	if(!previous)return expected;
+	try {
+		const normalized=b=>DEC.decode(b).replace(/\r\n|\r/g,"\n").trimEnd();
+		const a=normalized(previous).split("\n"),b=normalized(expected).split("\n");
+		if(a.length===4 && a.slice(0,3).every((v,i)=>v===b[i]) && a[3].toUpperCase()===b[3])return previous;
+	} catch(_) {}
+	return expected;
+}
+async function buildMetadata(inputs,oldIndex,source, onTable=()=>{}, prior=new Map()) {
+	const root=readIndex(oldIndex,source);
+	const entries=[], output=new Map();
+	for (const name of NAMES) {
+		const data=inputs.get(name);
+		if (!data) fail("Fichier requis manquant : "+name);
+		const e=await entry(name,data);
+		entries.push(e);
+		output.set(name+".sha",retainSignature(prior.get(name+".sha"),signature(name,data,e.sha256)));
+		onTable(e);
+	}
+	const indexData=oldIndex && equivalentIndex(root,entries)?oldIndex:bytes(JSON.stringify({...root,tables:entries},null,2)+"\n");
+	output.set(INDEX,indexData);
+	output.set(INDEX+".sha",retainSignature(prior.get(INDEX+".sha"),signature(INDEX,indexData,await sha256(indexData))));
+	return {entries, output, sourceVersion:root.sourceVersion, solverVersion:root.solverVersion};
+}
+function folderId(value) {
+	const s=value.trim();
+	if (/^[\w-]+$/.test(s)) return s;
+	try {
+		const u=new URL(s);
+		if (u.hostname!=="drive.google.com") throw Error();
+		const id=/\/folders\/([\w-]+)/.exec(u.pathname)?.[1]||u.searchParams.get("id");
+		if(id && /^[\w-]+$/.test(id))return id;
+	} catch(_) {}
+	fail("ID ou lien du dossier Drive invalide.");
+}
+function fingerprint(f) {
+	return JSON.stringify([f.id,f.name,f.mimeType,f.version,f.size,f.md5Checksum,f.modifiedTime,(f.parents||[]).slice().sort()]);
+}
+class Drive {
+	constructor(token) {this.token=token;}
+	async request(path,params={},options={}) {
+		const u=new URL("https://www.googleapis.com/"+path);
+		for(const [k,v] of Object.entries(params))u.searchParams.set(k,String(v));
+		const response=await fetch(u,{...options,headers:{Authorization:"Bearer "+this.token,...options.headers},cache:"no-store"});
+		if (!response.ok) {
+			let message="";
+			try {message=(await response.json()).error?.message||"";}catch(_){}
+			fail("Drive HTTP "+response.status+" : "+(message||response.statusText));
+		}
+		return response;
+	}
+	async meta(id) {
+		return (await this.request("drive/v3/files/"+encodeURIComponent(id),{fields:FIELDS,supportsAllDrives:true})).json();
+	}
+	async contents(id) {
+		return new Uint8Array(await (await this.request("drive/v3/files/"+encodeURIComponent(id),{alt:"media",supportsAllDrives:true})).arrayBuffer());
+	}
+	async listing(id) {
+		const folder=await this.meta(id);
+		if(folder.trashed || folder.mimeType!=="application/vnd.google-apps.folder")fail("L’ID ne désigne pas un dossier Drive actif.");
+		const files=new Map();let pageToken="";
+		do {
+			const result=await (await this.request("drive/v3/files",{q:"'"+id+"' in parents and trashed = false",fields:"nextPageToken,files("+FIELDS+")",pageSize:1000,supportsAllDrives:true,includeItemsFromAllDrives:true,...(pageToken?{pageToken}:{})})).json();
+			for(const f of result.files||[]) {
+				if(!NAMES.includes(f.name)&&!AUX.includes(f.name))continue;
+				if(files.has(f.name))fail("Nom en double dans le dossier : "+f.name);
+				if(f.mimeType?.startsWith("application/vnd.google-apps."))fail("Fichier non binaire ou raccourci : "+f.name);
+				files.set(f.name,f);
+			}
+			pageToken=result.nextPageToken||"";
+		}while(pageToken);
+		return {folder,files};
+	}
+	async write(name,data,folder,expected) {
+		if(!AUX.includes(name)||NAMES.includes(name))fail("Écriture interdite : "+name);
+		const type=name===INDEX?"application/json":"text/plain";
+		let id;
+		if(expected) {
+			const current=await this.meta(expected.id);
+			if(current.trashed||fingerprint(current)!==fingerprint(expected)||!(current.parents||[]).includes(folder))fail("Fichier auxiliaire modifié depuis l’analyse : "+name);
+			const response=await this.request("upload/drive/v3/files/"+encodeURIComponent(expected.id),{uploadType:"media",fields:"id,name,parents",supportsAllDrives:true},{method:"PATCH",headers:{"Content-Type":type},body:data});
+			const updated=await response.json();
+			if(updated.id!==expected.id||updated.name!==name)fail("Identité inattendue après écriture : "+name);
+			id=updated.id;
+		} else {
+			const listing=await this.listing(folder);
+			if(listing.files.has(name))fail("Fichier apparu depuis l’analyse : "+name);
+			const boundary="refresh_"+crypto.randomUUID().replaceAll("-","");
+			const metadata=JSON.stringify({name,parents:[folder],mimeType:type});
+			const body=new Blob(["--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+metadata+"\r\n--"+boundary+"\r\nContent-Type: "+type+"\r\n\r\n",data,"\r\n--"+boundary+"--\r\n"]);
+			const response=await this.request("upload/drive/v3/files",{uploadType:"multipart",fields:"id,name,parents",supportsAllDrives:true},{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+boundary},body});
+			const created=await response.json();
+			if(created.name!==name||!(created.parents||[]).includes(folder))fail("Identité inattendue après création : "+name);
+			id=created.id;
+		}
+		if(!equal(await this.contents(id),data))fail("Vérification après écriture échouée : "+name);
+		return id;
+	}
+}
+function verifySnapshot(before,after,names) {
+	for(const name of names) {
+		const a=before.get(name),b=after.get(name);
+		if(Boolean(a)!==Boolean(b)||(a&&fingerprint(a)!==fingerprint(b)))fail("Fichier modifié depuis l’analyse : "+name+". Relancer l’analyse.");
+	}
+}
+async function analyze(drive,id,source,notify=()=>{},onProgress=()=>{}) {
+	const snapshot=await drive.listing(id);
+	for(const name of NAMES) if(!snapshot.files.has(name))fail("Fichier E absent : "+name);
+	const inputs=new Map(),old=new Map();
+	let done=0;
+	for(const name of [...NAMES,...AUX]) {
+		const f=snapshot.files.get(name);
+		if(f) {
+			const data=await drive.contents(f.id);
+			if(f.size!==undefined && Number(f.size)!==data.length)fail("Taille différente pendant la lecture : "+name);
+			(NAMES.includes(name)?inputs:old).set(name,data);
+		}
+		onProgress(++done,34);
+	}
+	const metadata=await buildMetadata(inputs,old.get(INDEX),source,e=>notify(e.file+" : "+e.count+" exposants, "+e.size+" octets"),old);
+	const check=await drive.listing(id);
+	verifySnapshot(snapshot.files,check.files,[...NAMES,...AUX]);
+	const changed=AUX.filter(name=>!old.has(name)||!equal(old.get(name),metadata.output.get(name)));
+	for(const name of changed) {
+		const f=snapshot.files.get(name);
+		if(f && f.capabilities?.canEdit===false)fail("Aucun droit de modification : "+name);
+		if(!f && snapshot.folder.capabilities?.canAddChildren===false)fail("Aucun droit de création : "+name);
+	}
+	return {id,snapshot,old,metadata,changed};
+}
+async function commit(drive,plan,notify=()=>{},onProgress=()=>{}) {
+	const actual=await drive.listing(plan.id);
+	verifySnapshot(plan.snapshot.files,actual.files,[...NAMES,...AUX]);
+	let done=0;
+	const written=new Map();
+	for(const name of plan.changed) {
+		const id=await drive.write(name,plan.metadata.output.get(name),plan.id,plan.snapshot.files.get(name));
+		written.set(name,id);
+		notify(name+" : écrit et relu");
+		onProgress(++done,plan.changed.length);
+	}
+	const final=await drive.listing(plan.id);
+	verifySnapshot(plan.snapshot.files,final.files,NAMES);
+	for(const name of AUX) {
+		const f=final.files.get(name);
+		const expectedId=written.get(name)||plan.snapshot.files.get(name)?.id;
+		if(!f || f.id!==expectedId || !equal(await drive.contents(f.id),plan.metadata.output.get(name)))fail("Métadonnée finale incohérente : "+name);
+	}
+	const last=await drive.listing(plan.id);
+	verifySnapshot(final.files,last.files,NAMES);
+	for(const name of AUX) {
+		const before=final.files.get(name),after=last.files.get(name);
+		if(!after || after.id!==before.id || after.name!==name || !(after.parents||[]).includes(plan.id))fail("Identité finale modifiée : "+name);
+		if(fingerprint(before)!==fingerprint(after)) {
+			// Drive can change its version or modifiedTime after our own upload.
+			// Only the actual auxiliary bytes decide whether it is still valid.
+			if(!equal(await drive.contents(after.id),plan.metadata.output.get(name)))fail("Métadonnée finale incohérente : "+name);
+			notify(name+" : métadonnées Drive évoluées, contenu confirmé");
+		}
+	}
+	return written.size;
+}
+if(typeof document!=="undefined") {
+	const $=id=>document.getElementById(id);
+	let session=null,plan=null,busy=false,lines=[];
+	function remember() {try {for(const key of ["client","folder","source"])localStorage.setItem(STORE+key,$(key).value.trim());}catch(_){}}
+	for(const key of ["client","folder","source"]) {
+		try {$(key).value=localStorage.getItem(STORE+key)||"";}catch(_){}
+		$(key).addEventListener("input",()=>{remember();plan=null; if(key==="client" && session){session=null;$("auth").textContent="Client modifié : reconnecter Google.";} $("result").hidden=true; buttons();});
+	}
+	function log(message) {
+		lines.push(new Date().toLocaleTimeString("fr-FR")+"  "+message);
+		$("log").textContent=lines.join("\n");$("log").scrollTop=$("log").scrollHeight;
+		$("download").disabled=false;
+	}
+	function state(message,kind="") {$("status").textContent=message;$("status").className="status "+kind;}
+	function progress(n,total) {$("progress").max=Math.max(1,total);$("progress").value=n;}
+	function validSession(){return session&&Date.now()<session.expires;}
+	function buttons() {
+		$("connect").disabled=busy;$("disconnect").disabled=busy||!session;
+		$("scan").disabled=busy||!validSession();$("publish").disabled=busy||!validSession()||!plan||!plan.changed.length;
+		for(const key of ["client","folder","source"])$(key).disabled=busy;
+	}
+	function disconnected(){session=null;plan=null;$("auth").textContent="Non connecté.";buttons();}
+	function showPlan(p) {
+		$("rows").replaceChildren();
+		for(const e of p.metadata.entries) {
+			const tr=document.createElement("tr");
+			for(const value of [e.file,e.count.toLocaleString("fr-FR"),e.size.toLocaleString("fr-FR"),p.changed.includes(e.file+".sha")?"À actualiser":"Conforme"]) {
+				const td=document.createElement("td");td.textContent=value;tr.append(td);
+			}
+			$("rows").append(tr);
+		}
+		$("result").hidden=false;
+		$("summary").textContent=p.metadata.entries.reduce((n,e)=>n+e.count,0).toLocaleString("fr-FR")+" exposants • millésime "+p.metadata.sourceVersion+" • "+p.changed.length+"/18 fichiers auxiliaires à actualiser.";
+	}
+	$("connect").onclick=()=>{
+		try {
+			const id=$("client").value.trim();
+			if(!id.endsWith(".apps.googleusercontent.com"))fail("Renseigner le Client ID OAuth Web.");
+			if(!globalThis.google?.accounts?.oauth2)fail("Google Identity Services non chargé. Vérifier la connexion et relancer.");
+			busy=true;session=null;plan=null;buttons();remember();$("auth").textContent="Autorisation Google en cours…";
+			function authError(message){busy=false;disconnected();$("auth").textContent=message;}
+			google.accounts.oauth2.initTokenClient({client_id:id,scope:SCOPE,include_granted_scopes:false,callback:r=>{
+				if(r.error||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE)){authError(r.error||"Autorisation Drive en écriture refusée.");return;}
+				session={drive:new Drive(r.access_token),expires:Date.now()+Math.max(0,Number(r.expires_in||3600)-60)*1000};
+				busy=false;$("auth").textContent="Connecté — accès Drive en lecture/écriture.";state("Analyser le dossier avant toute écriture.");buttons();
+			},error_callback:e=>authError(e.type||"Erreur OAuth")}).requestAccessToken({prompt:""});
+		}catch(e){busy=false;disconnected();$("auth").textContent=e.message;}
+	};
+	$("disconnect").onclick=()=>{disconnected();state("Session fermée.");};
+	$("scan").onclick=async()=>{
+		if(!validSession()){disconnected();return;}
+		busy=true;plan=null;buttons();$("result").hidden=true;lines=[];remember();
+		try {
+			const id=folderId($("folder").value),start=performance.now();
+			log("Cunningham Refresh V"+VERSION+" — "+new Date().toLocaleString("fr-FR"));
+			state("Lecture et calcul SHA-256…");progress(0,34);
+			plan=await analyze(session.drive,id,$("source").value.trim(),log,progress);
+			log("Dossier : "+plan.snapshot.folder.name+" ("+id+")");
+			log("Métadonnées à actualiser : "+(plan.changed.join(", ")||"aucune"));
+			log("Analyse : "+((performance.now()-start)/1000).toFixed(2)+" s. Aucune écriture.");
+			showPlan(plan);state(plan.changed.length?plan.changed.length+" fichier(s) à actualiser dans « "+plan.snapshot.folder.name+" ».":"Toutes les métadonnées sont déjà conformes.",plan.changed.length?"warn":"ok");
+		}catch(e){plan=null;log("ERREUR : "+e.message);state(e.message,"error");}
+		finally {busy=false;buttons();}
+	};
+	$("publish").onclick=async()=>{
+		if(!validSession()||!plan){disconnected();return;}
+		const target=plan;
+		busy=true;buttons();let writes=0;const start=performance.now();
+		try {
+			state("Actualisation des métadonnées…");progress(0,target.changed.length);
+			const count=await commit(session.drive,target,message=>{if(message.endsWith(" : écrit et relu"))writes++;log(message);},progress);
+			log("OK : "+count+" fichier(s) actualisé(s), 18 métadonnées relues, 16 E inchangés. "+((performance.now()-start)/1000).toFixed(2)+" s.");
+			state("Refresh terminé : "+count+" fichier(s) actualisé(s). Métadonnées vérifiées.","ok");
+			target.changed=[];showPlan(target);plan=null;
+		}catch(e){log("ÉCHEC / état potentiellement partiel : "+e.message+" ; "+writes+" écriture(s) confirmée(s). Relancer l’analyse.");state("Actualisation non terminée : "+e.message+"\nRelancer l’analyse. Les métadonnées peuvent être partiellement actualisées.","error");plan=null;}
+		finally {busy=false;buttons();}
+	};
+	$("download").onclick=()=>{
+		const blob=new Blob([lines.join("\r\n")+"\r\n"],{type:"text/plain;charset=utf-8"});
+		const url=URL.createObjectURL(blob),a=document.createElement("a");
+		a.href=url;a.download="Cunningham_Refresh_"+new Date().toISOString().replaceAll(":","-").slice(0,19)+".txt";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+	};
+	buttons();
+}
+</script>
+</body>
+</html>
