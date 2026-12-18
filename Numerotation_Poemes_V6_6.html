@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Numérotation des poèmes — V6.6</title>
+<style>
+:root { color-scheme: light; font-family: system-ui, sans-serif; }
+/* Empêche le geste Android de rechargement sans bloquer le défilement. */
+html, body { overscroll-behavior-y: none; }
+textarea { overscroll-behavior: contain; }
+body { max-width: 1200px; margin: 0 auto; padding: 16px; background: #f7f8fa; color: #17212b; }
+h1 { font-size: 1.5rem; margin: 0 0 8px; }
+p { line-height: 1.5; }
+label { display: block; font-weight: 650; margin: 16px 0 6px; }
+textarea { box-sizing: border-box; width: 100%; min-height: 190px; padding: 12px; border: 1px solid #a9b3bf; border-radius: 8px; background: white; color: #17212b; font: 14px/1.55 ui-monospace, Consolas, monospace; resize: vertical; tab-size: 4; white-space: pre; }
+#source { white-space: pre; overflow-wrap: normal; overflow-x: auto; position:relative; z-index:1; }
+.source-wrap { position:relative; }
+.source-wrap #source { display:block; }
+.source-wrap.mode-espaces #source { color:transparent; caret-color:#17212b; background:transparent; }
+.source-wrap.mode-espaces #source::selection { background:rgba(50,110,210,.30); color:transparent; }
+#miroirSource { position:absolute; z-index:0; inset:0; box-sizing:border-box; padding:12px; border:1px solid transparent; border-radius:8px; overflow:hidden; pointer-events:none; white-space:pre; overflow-wrap:normal; color:#17212b; background:white; font:14px/1.55 ui-monospace,Consolas,monospace; tab-size:4; }
+#miroirSource span { display:block; width:max-content; white-space:pre; }
+#miroirSource[hidden] { display:none; }
+.options-ligne { display:flex; align-items:center; flex-wrap:wrap; column-gap:24px; row-gap:0; }
+.option { display:flex; align-items:center; gap:8px; margin:10px 0; font-weight:normal; }
+.option input { width:18px; height:18px; }
+.onglets { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 2px; align-items:center; }
+.onglets button { padding:8px 10px; font-size:12px; }
+.onglets button[data-poeme] { position:relative; margin-bottom:5px; }
+.onglets button[data-poeme]::after { content:""; position:absolute; left:3px; right:3px; bottom:-5px; height:3px; border-radius:2px; background:#c53030; }
+.onglets button[data-valide="true"]::after { background:#16834a; }
+.onglets button.actif { background:#2058a5; color:white; }
+.onglets button.inactif { background:#e2e8f0; color:#17212b; }
+.onglets .navigation { background:transparent; color:#17212b; border:1px solid #c5cdd7; min-width:42px; font-size:22px; line-height:1; padding:7px 9px; }
+.comparaison { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; margin-top: 10px; }
+.comparaison > div { min-width: 0; }
+.comparaison textarea { height: 420px; min-height: 420px; resize: none; white-space: pre; overflow-wrap: normal; overflow-x: auto; font-size: 13px; line-height: 1.6; }
+.comparaison label { margin-top: 4px; }
+@media (max-width: 500px) { .comparaison { gap: 6px; } .comparaison textarea { padding: 6px; font-size: 11px; } }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+#ouvrir { margin-left: auto; }
+button { padding: 11px 16px; border: 0; border-radius: 8px; background: #2058a5; color: white; font-weight: 650; cursor: pointer; }
+button.secondary { background: #e2e8f0; color: #17212b; }
+#bilan { white-space: pre-line; padding: 10px 12px; background: #eef2f7; border-radius: 8px; min-height: 22px; }
+#bilan .avertissement { color: #b42318; font-weight: 700; }
+#bilan .information { color: #2058a5; font-weight: 600; }
+#bilanGlobal { padding:10px 12px; background:#eef2f7; border-radius:8px; margin-bottom:8px; }
+#bilanGlobal .ok { color:#225b35; }
+#bilanGlobal .avertissement { color:#b42318; font-weight:700; }
+#message { min-height: 22px; color: #225b35; }
+small { color: #4d5a67; }
+/* Retour visuel automatique, sans altérer les retours réels du fichier. */
+#source, #resultat { white-space:pre-wrap; overflow-wrap:anywhere; overflow-x:hidden; }
+#miroirSource { white-space:pre-wrap; overflow-wrap:anywhere; }
+#miroirSource span { display:block; width:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.comparaison textarea { white-space:pre-wrap; overflow-wrap:anywhere; overflow-x:hidden; }
+body.sans-retour .comparaison textarea { white-space:pre; overflow-wrap:normal; overflow-x:auto; }
+body.sans-retour #source, body.sans-retour #resultat { white-space:pre; overflow-wrap:normal; overflow-x:auto; }
+body.sans-retour #miroirSource, body.sans-retour #miroirSource span { white-space:pre; overflow-wrap:normal; }
+body.sans-retour #miroirSource span { width:max-content; }
+</style>
+</head>
+<body>
+<h1>Numérotation des poèmes <span class="version">[V6.6]</span></h1>
+<p>Ouvrez un fichier TXT ou collez un texte contenant les sections <code>[ANGLAIS]</code> et <code>[FRANCAIS]</code>. Les numéros sont recréés à partir de 1, y compris sur les lignes blanches internes. Les références <code>[@Titre]</code> sont résolues pour la comparaison, sans développer le texte dans le fichier produit.</p>
+<label for="source">Texte d'origine <span id="nomFichier"></span></label>
+<div class="source-wrap" id="sourceWrap"><div id="miroirSource" aria-hidden="true" hidden><span id="miroirContenu"></span></div><textarea id="source" spellcheck="false" wrap="soft" placeholder="[ANGLAIS]&#10;Did you tackle...&#10;&#10;[FRANCAIS]&#10;Comment es-tu mort ?"></textarea></div>
+<div class="options-ligne">
+<label class="option"><input type="checkbox" id="retourLigne" checked> Retour automatique à la ligne</label>
+<label class="option"><input type="checkbox" id="voirEspaces"> Afficher les espaces (·)</label>
+<button id="nouveauPoeme" class="secondary" type="button" style="margin-left:auto">+ Nouveau poème</button>
+</div>
+<div class="controls">
+<button id="numeroter">Numéroter</button>
+<button id="coller" class="secondary">Coller depuis le presse-papiers</button>
+<button id="restaurer" class="secondary">Restaurer un brouillon</button>
+<button id="ouvrir">Ouvrir un fichier TXT</button>
+<input id="fichier" type="file" accept=".txt,text/plain" hidden>
+</div>
+<div id="historique" hidden style="padding:10px;border:1px solid #888;border-radius:6px;margin:8px 0"><strong>Brouillons précédents</strong><div id="listeBrouillons"></div><button id="fermerHistorique" class="secondary">Fermer</button></div>
+<div id="zoneComparaison" hidden><div id="onglets" class="onglets"></div><div class="comparaison"><div><label for="vueAnglais">ANGLAIS</label><textarea id="vueAnglais" readonly spellcheck="false" wrap="soft"></textarea></div><div><label for="vueFrancais">FRANÇAIS</label><textarea id="vueFrancais" readonly spellcheck="false" wrap="soft"></textarea></div></div><small>Un onglet par poème (filet vert : validé ; rouge : non validé). 🇬🇧/🇫🇷 : rejoindre dans le texte original le premier vers visible de la colonne choisie. Retour automatique activable dans les deux colonnes. Les vers restent numérotés sans modification du texte ; le défilement synchronisé peut être approximatif si les lignes occupent des hauteurs différentes.</small></div>
+<label for="resultat">Résultat complet à copier</label>
+<textarea id="resultat" spellcheck="false" wrap="soft" readonly></textarea>
+<div class="controls"><button id="copier">Copier le résultat</button></div>
+<div id="bilanGlobal" role="status" hidden></div>
+<div id="bilan" role="status">En attente d'un texte.</div>
+<p id="message" role="status"></p>
+<small id="etatSauvegarde" role="status">Sauvegarde locale : vérification…</small>
+<p><small>Tout fonctionne localement, sans connexion Internet. Le collage et la copie automatiques peuvent être bloqués par le navigateur pour un fichier local : dans ce cas, utilisez les commandes habituelles de sélection, copie et collage.</small></p>
+<script>
+'use strict';
+const source = document.getElementById('source');
+const retourLigne = document.getElementById('retourLigne');
+const sortieTexte = document.getElementById('resultat');
+function appliquerRetourLigne() {
+  const actif=retourLigne.checked;
+  document.body.classList.toggle('sans-retour',!actif);
+  source.wrap=actif?'soft':'off';
+  sortieTexte.wrap=actif?'soft':'off';
+  for (const id of ['vueAnglais','vueFrancais']) {
+    const vue=document.getElementById(id);
+    vue.wrap=actif?'soft':'off';
+    vue.scrollLeft=0;
+  }
+  source.scrollLeft=0;
+  sortieTexte.scrollLeft=0;
+  const miroir=document.getElementById('miroirSource');
+  if (miroir) {miroir.scrollTop=source.scrollTop;miroir.scrollLeft=source.scrollLeft;}
+}
+retourLigne.addEventListener('change',appliquerRetourLigne);
+appliquerRetourLigne();
+const resultat = document.getElementById('resultat');
+const bilan = document.getElementById('bilan');
+const bilanGlobal = document.getElementById('bilanGlobal');
+const message = document.getElementById('message');
+const fichier = document.getElementById('fichier');
+const etatSauvegarde = document.getElementById('etatSauvegarde');
+const nomFichier = document.getElementById('nomFichier');
+let nomFichierActuel = '';
+function afficherNomFichier() { nomFichier.textContent = nomFichierActuel ? ' — ' + nomFichierActuel : ''; }
+// Un brouillon par origine Chrome. Le stockage peut être interdit pour content://.
+const CLE_BROUILLON = 'numerotation-poemes-v4-brouillon-1';
+let stockageDisponible = false;
+let minuterieSauvegarde = null;
+const CLE_HISTORIQUE = CLE_BROUILLON + '-historique';
+function courant() { return {source:source.value,resultat:resultat.value,nomFichier:nomFichierActuel,date:new Date().toISOString()}; }
+function identique(a,b) { return a && b && a.source===b.source && a.resultat===b.resultat && a.nomFichier===b.nomFichier; }
+function lireHistorique() { const h=JSON.parse(localStorage.getItem(CLE_HISTORIQUE)||'[]'); if(!Array.isArray(h)) throw new Error('Historique invalide'); return h; }
+function archiver(b) {
+  if (!b || !(b.source || b.resultat)) return;
+  const h=lireHistorique();
+  if (identique(h[0],b)) return;
+  localStorage.setItem(CLE_HISTORIQUE,JSON.stringify([{...b,date:b.date||null},...h.filter(x=>!identique(x,b))].slice(0,5)));
+}
+function enregistrerBrouillon(point=false) {
+  if (!stockageDisponible) return false;
+  try {
+    const b=courant();
+    const ancien=JSON.parse(localStorage.getItem(CLE_BROUILLON)||'null');
+    // Les frappes ordinaires ne saturent pas l’historique.
+    if (ancien && !identique(ancien,b) && (point===true || ancien.nomFichier!==b.nomFichier || (!b.source && ancien.source) || (Date.now()-Date.parse(ancien.date||0)>300000))) archiver(ancien);
+    if (!identique(ancien,b)) localStorage.setItem(CLE_BROUILLON,JSON.stringify(b));
+    etatSauvegarde.textContent = '✓ Brouillon sauvegardé sur cet appareil.';
+    return true;
+  } catch (_) {
+    etatSauvegarde.textContent = '⚠ Sauvegarde impossible (stockage inaccessible ou plein).';
+    return false;
+  }
+}
+function pointHistorique() {
+  if (!stockageDisponible) return false;
+  try { archiver(courant()); return true; }
+  catch (_) { etatSauvegarde.textContent='⚠ Impossible de conserver le brouillon précédent.'; return false; }
+}
+function autoriserRemplacement() {
+  return !(source.value||resultat.value) || pointHistorique() || confirm('Le brouillon actuel ne peut pas être sauvegardé. Le remplacer quand même ?');
+}
+function programmerSauvegarde() {
+  if (!stockageDisponible) return;
+  clearTimeout(minuterieSauvegarde);
+  minuterieSauvegarde = setTimeout(enregistrerBrouillon, 200);
+}
+function initialiserBrouillon() {
+  try {
+    const cleTest = CLE_BROUILLON + '-test';
+    localStorage.setItem(cleTest, 'ok');
+    localStorage.removeItem(cleTest);
+    stockageDisponible = true;
+    const donnees = localStorage.getItem(CLE_BROUILLON);
+    if (donnees) {
+      const b = JSON.parse(donnees);
+      if (typeof b.source === 'string') source.value = b.source;
+      if (typeof b.resultat === 'string') resultat.value = b.resultat;
+      if (typeof b.nomFichier === 'string') { nomFichierActuel = b.nomFichier; afficherNomFichier(); }
+      if (source.value || resultat.value) {
+        etatSauvegarde.textContent = '✓ Brouillon précédent restauré automatiquement.';
+        bilan.textContent = 'Brouillon restauré. Cliquez sur Numéroter pour reconstruire les onglets.';
+        return;
+      }
+    }
+    etatSauvegarde.textContent = '✓ Sauvegarde automatique disponible.';
+  } catch (_) {
+    stockageDisponible = false;
+    etatSauvegarde.textContent = '⚠ Sauvegarde automatique indisponible dans ce mode d’ouverture.';
+  }
+}
+let dernierPoint=Date.now();
+source.addEventListener('input', ()=>{
+  if (Date.now()-dernierPoint>=60000) { if(pointHistorique()) dernierPoint=Date.now(); }
+  programmerSauvegarde();
+});
+resultat.addEventListener('input', programmerSauvegarde);
+window.addEventListener('pagehide', () => {
+  clearTimeout(minuterieSauvegarde);
+  enregistrerBrouillon();
+});
+initialiserBrouillon();
+// Le miroir sera initialisé après la déclaration des contrôles.
+
+document.getElementById('ouvrir').addEventListener('click', () => {
+  fichier.value = '';
+  fichier.click();
+});
+fichier.addEventListener('change', async () => {
+  const choisi = fichier.files && fichier.files[0];
+  if (!choisi) return;
+  try {
+    const texte = await choisi.text();
+    if (!autoriserRemplacement()) return;
+    source.value = texte; afficherEspacesSource();
+    nomFichierActuel = choisi.name; afficherNomFichier();
+    resultat.value = '';
+    document.getElementById('zoneComparaison').hidden = true;
+    document.getElementById('vueAnglais').value = '';
+    document.getElementById('vueFrancais').value = '';
+    afficherBilanGlobal([]);
+    poemes=[]; onglets.replaceChildren();
+    bilan.textContent = 'Fichier chargé : ' + choisi.name + '. Cliquez sur Numéroter.';
+    message.textContent = 'Fichier ouvert : ' + choisi.name;
+    enregistrerBrouillon();
+  } catch (_) {
+    message.textContent = 'Impossible de lire ce fichier.';
+  }
+});
+
+let poemes = [];
+let selection = 0;
+const va = document.getElementById('vueAnglais');
+const vf = document.getElementById('vueFrancais');
+const zone = document.getElementById('zoneComparaison');
+const onglets = document.getElementById('onglets');
+function balise(ligne) {
+  const m = /^\[([^\]]+)\]$/.exec(ligne.trim());
+  if (!m || m[1].startsWith('@')) return null;
+  return m[1].toUpperCase();
+}
+function texteSansNumero(ligne) {
+  // Supprime un numéro existant, sans perdre les espaces d'indentation du vers.
+  // Le séparateur produit par l'outil est une tabulation ; on accepte aussi un espace.
+  return ligne.replace(/^\d+(?:\t| )/, '');
+}
+function numeroter(texte) {
+  const lignes = texte.replace(/(?:\r\n|\r|\n)+$/, '').split(/\r\n|\r|\n/);
+  if (lignes.length === 1 && lignes[0] === '') return {texte:'', poemes:[]};
+  const sortie = [], blocs = [];
+  let courant = null, section = null, numero = 0, auteur = '';
+  function nouveau() {
+    const p = {titre:'', statuts:[], auteur, ANGLAIS:[], FRANCAIS:[], comptes:{ANGLAIS:null,FRANCAIS:null}, titreFrPresent:false, reference:null, erreurs:[], sourceAnglais:null};
+    blocs.push(p); return p;
+  }
+  for (let i=0; i<lignes.length; i++) {
+    const originale = lignes[i];
+    const tag = balise(originale);
+    if (tag) {
+      if (tag === 'POEME') { courant = nouveau(); section=null; }
+      else if (tag === '/POEME') { section=null; courant=null; }
+      else if (tag === 'TITRE_FR') { if (courant) courant.titreFrPresent=true; section=null; }
+      else if (tag === 'ANGLAIS' || tag === 'FRANCAIS') {
+        if (!courant) courant = nouveau();
+        section=tag; numero=0; courant.comptes[tag]=0;
+      } else {
+        section=null;
+        // Fichiers multi-auteurs : changement de portée explicite.
+        if (tag === 'AUTEUR' || tag === 'POETE') {
+          auteur = (lignes[i+1] || '').trim();
+        }
+      }
+      sortie.push(originale);
+      if (tag === 'POEME' && i+1 < lignes.length && !balise(lignes[i+1])) courant.titre = lignes[i+1].trim();
+      continue;
+    }
+    if (courant && !section && /^STATUT\s*=/.test(originale.trim())) courant.statuts.push(originale.trim());
+    if (section && courant) {
+      const reference = /^\[@([^\]\r\n]+)\]$/.exec(originale.trim());
+      if (reference) {
+        if (section !== 'ANGLAIS') {
+          courant.erreurs.push('Référence [@'+reference[1]+'] interdite dans [FRANCAIS].');
+        } else if (courant.reference || courant.ANGLAIS.length) {
+          courant.erreurs.push('La référence anglaise doit être seule dans la section [ANGLAIS].');
+        } else {
+          courant.reference = reference[1];
+          courant.indexReference = i;
+        }
+        sortie.push(originale);
+        continue;
+      }
+      if (courant.reference && section === 'ANGLAIS') {
+        courant.erreurs.push('Texte anglais ajouté après une référence [@Titre].');
+      }
+      const contenu = texteSansNumero(originale);
+      numero++;
+      courant.comptes[section]=numero;
+      courant[section].push({texte:numero+'\t'+contenu, contenu, indexSource:i});
+      sortie.push(numero+'\t'+contenu);
+    } else sortie.push(originale);
+  }
+  for (let i=0;i<blocs.length;i++) if (!blocs[i].titre) blocs[i].titre='Poème '+(i+1);
+  // Résolution uniquement dans les poèmes antérieurs du même auteur.
+  // La première occurrence antérieure avec un texte anglais complet fait autorité.
+  for (let i=0;i<blocs.length;i++) {
+    const p=blocs[i];
+    if (!p.reference) continue;
+    if (p.ANGLAIS.length) {p.erreurs.push('Référence mélangée avec du texte anglais.');continue;}
+    let cible=null;
+    for (let j=0;j<i;j++) {
+      const q=blocs[j];
+      if (q.auteur === p.auteur && q.titre === p.reference && !q.reference && q.comptes.ANGLAIS !== null && q.ANGLAIS.length && !q.ANGLAIS.every(v=>v.contenu.trim()==='')) {
+        cible=q; break;
+      }
+    }
+    if (!cible) {
+      const anterieure=blocs.slice(0,i).some(q=>q.auteur===p.auteur && q.titre===p.reference);
+      p.erreurs.push(anterieure ? 'Référence [@'+p.reference+'] : texte anglais antérieur incomplet ou indirect (chaîne/cycle interdit).' : 'Référence [@'+p.reference+'] introuvable chez cet auteur avant ce poème.');
+      continue;
+    }
+    p.sourceAnglais=cible;
+    p.ANGLAIS=cible.ANGLAIS.map(v=>({...v, indexSource:p.indexReference}));
+    p.comptes.ANGLAIS=p.ANGLAIS.length;
+  }
+  return {texte:sortie.join('\n'), poemes:blocs};
+}
+function titreCourt(t) { return t.length > 20 ? t.slice(0,19)+'…' : t; }
+const voirEspaces=document.getElementById('voirEspaces');
+function marquerEspaces(s) { return s.replace(/ /g,'·').replace(/\t/g,'→   '); }
+const sourceWrap=document.getElementById('sourceWrap');
+const miroirSource=document.getElementById('miroirSource');
+const miroirContenu=document.getElementById('miroirContenu');
+function afficherEspacesSource() {
+  const actif=voirEspaces.checked;
+  sourceWrap.classList.toggle('mode-espaces',actif);
+  miroirSource.hidden=!actif;
+  if (actif) {
+    miroirContenu.textContent=marquerEspaces(source.value);
+    miroirSource.scrollTop=source.scrollTop;
+    miroirSource.scrollLeft=source.scrollLeft;
+  }
+}
+source.addEventListener('input',afficherEspacesSource);
+source.addEventListener('scroll',()=>{
+  if (voirEspaces.checked) {
+    miroirSource.scrollTop=source.scrollTop;
+    miroirSource.scrollLeft=source.scrollLeft;
+  }
+});
+afficherEspacesSource();
+function apercuVers(vers) {
+  const brut=vers.map(x=>x.texte).join('\n');
+  // Ne modifier que l'affichage ; les textes exportés gardent leurs vrais espaces.
+  return voirEspaces.checked ? marquerEspaces(brut) : brut;
+}
+voirEspaces.addEventListener('change',()=>{
+  afficherEspacesSource();
+  if (poemes.length) afficherPoeme(selection);
+});
+function diagnosticPoeme(p,index,total) {
+  const a=p.comptes.ANGLAIS, f=p.comptes.FRANCAIS;
+  const avertissements=p.erreurs.map(e=>'⛔ '+e);
+  if (p.sourceAnglais) avertissements.push('ℹ Anglais repris de : '+p.reference+' (référence non développée dans le résultat).');
+  if (!p.titreFrPresent) avertissements.push('⚠ Balise [TITRE_FR] absente pour ce poème.');
+  for (const [langue,nom] of [['ANGLAIS','Anglais'],['FRANCAIS','Français']]) {
+    const vers=p[langue];
+    let vides=0;
+    for(let j=vers.length-1;j>=0;j--) {
+      // Les vers numérotés sont stockés sous la forme « numéro\tcontenu ».
+      if (vers[j].texte.replace(/^\d+\t/, '').trim() !== '') break;
+      vides++;
+    }
+    if (vides) {
+      const debut=vers.length-vides+1;
+      avertissements.push('⚠ '+nom+' : '+vides+' ligne(s) vide(s) en fin de poème (ligne'+(vides>1?'s':'')+' '+(vides>1?debut+' à '+vers.length:debut)+').');
+    }
+  }
+  const lignesBilan=['Poème '+(index+1)+'/'+total+' : '+p.titre,
+    'Anglais : '+(a===null?'section absente':a+' lignes'),
+    'Français : '+(f===null?'section absente':f+' lignes')];
+  if (p.reference && !p.sourceAnglais) avertissements.unshift('⛔ Référence anglaise non résolue : comparaison impossible.');
+  if (a===null || f===null) avertissements.push('⚠ Section anglaise ou française absente.');
+  if (a!==null && f!==null) {
+    if (a===f) lignesBilan.push('✓ Nombre de lignes identique.');
+    else avertissements.unshift('⚠ Écart de '+Math.abs(a-f)+' ligne(s) : alignement à vérifier.');
+  }
+  return {lignesBilan,avertissements};
+}
+function afficherBilanGlobal(blocs) {
+  bilanGlobal.replaceChildren();
+  bilanGlobal.hidden=!blocs.length;
+  if (!blocs.length) return;
+  const titre=document.createElement('strong');
+  titre.textContent='Contrôle global — '+blocs.length+' poème(s)';
+  bilanGlobal.append(titre);
+  blocs.forEach((p,i)=>{
+    const {avertissements}=diagnosticPoeme(p,i,blocs.length);
+    const anomalies=avertissements.filter(t=>!t.startsWith('ℹ '));
+    const ligne=document.createElement('div');
+    ligne.className=anomalies.length?'avertissement':'ok';
+    const a=p.comptes.ANGLAIS, f=p.comptes.FRANCAIS;
+    ligne.textContent=(anomalies.length?'⚠ ':'✓ ')+p.titre+' : '+(a??'absent')+' / '+(f??'absent')+' lignes';
+    bilanGlobal.append(ligne);
+    for (const texte of anomalies) {
+      const detail=document.createElement('div');
+      detail.className='avertissement'; detail.textContent=texte;
+      bilanGlobal.append(detail);
+    }
+  });
+}
+function afficherPoeme(index) {
+  selection=index;
+  const p=poemes[index];
+  if (!p) return;
+  va.value=apercuVers(p.ANGLAIS);
+  vf.value=apercuVers(p.FRANCAIS);
+  va.scrollTop=vf.scrollTop=0;
+  va.scrollLeft=vf.scrollLeft=0;
+  for (const b of onglets.querySelectorAll('[data-poeme]')) {
+    b.className=Number(b.dataset.poeme)===index?'actif':'inactif';
+    b.setAttribute('aria-selected',Number(b.dataset.poeme)===index?'true':'false');
+  }
+  const {lignesBilan,avertissements}=diagnosticPoeme(p,index,poemes.length);
+  bilan.replaceChildren();
+  for (const ligne of lignesBilan) bilan.append(document.createTextNode(ligne+'\n'));
+  avertissements.forEach((texte,i)=>{
+    const element=document.createElement('span');
+    element.className=texte.startsWith('ℹ ') ? 'information' : 'avertissement';
+    element.textContent=texte;
+    bilan.append(element);
+    if (i<avertissements.length-1) bilan.append(document.createTextNode('\n'));
+  });
+}
+function hauteurLigne(element) {
+  const cs=getComputedStyle(element);
+  const h=parseFloat(cs.lineHeight);
+  return Number.isFinite(h)?h:parseFloat(cs.fontSize)*1.6;
+}
+// Mesure la hauteur réelle d'un préfixe de textarea, avec les mêmes styles
+// et la même largeur. Les retours visuels ne sont pas des lignes du fichier.
+function hauteurPrefixe(element, texte) {
+  const cs=getComputedStyle(element);
+  const miroir=document.createElement('div');
+  const props=['fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing',
+    'tabSize','whiteSpace','overflowWrap','wordBreak','paddingLeft','paddingRight',
+    'paddingTop','paddingBottom','borderLeftWidth','borderRightWidth','boxSizing'];
+  for(const prop of props) miroir.style[prop]=cs[prop];
+  miroir.style.position='absolute';
+  miroir.style.visibility='hidden';
+  miroir.style.pointerEvents='none';
+  miroir.style.left='-10000px';
+  miroir.style.top='0';
+  miroir.style.width=element.getBoundingClientRect().width+'px';
+  miroir.style.height='auto';
+  miroir.style.minHeight='0';
+  miroir.style.maxHeight='none';
+  miroir.style.overflow='visible';
+  // Un marqueur de hauteur nulle fournit la position exacte du début du vers.
+  miroir.appendChild(document.createTextNode(texte));
+  const marqueur=document.createElement('span');
+  marqueur.style.cssText='display:inline-block;width:0;height:0;padding:0;margin:0;border:0;';
+  miroir.appendChild(marqueur);
+  document.body.appendChild(miroir);
+  const hauteur=marqueur.offsetTop;
+  miroir.remove();
+  return hauteur;
+}
+function debutLigne(texte,index) {
+  const morceaux=texte.split('\n');
+  let position=0;
+  for(let i=0;i<index && i<morceaux.length;i++) position+=morceaux[i].length+1;
+  return position;
+}
+function ligneVisible(element) {
+  const texte=element.value;
+  const lignes=texte.split('\n');
+  if (!retourLigne.checked) return Math.min(lignes.length-1,Math.max(0,Math.round(element.scrollTop/hauteurLigne(element))));
+  // Recherche dichotomique de la première ligne logique visible.
+  let bas=0,haut=lignes.length-1;
+  const cible=element.scrollTop+parseFloat(getComputedStyle(element).paddingTop||0);
+  while(bas<haut) {
+    const milieu=Math.ceil((bas+haut)/2);
+    const y=hauteurPrefixe(element,texte.slice(0,debutLigne(texte,milieu)));
+    if(y<=cible) bas=milieu; else haut=milieu-1;
+  }
+  return bas;
+}
+function rejoindre(langue, donnerFocus=true) {
+  const p=poemes[selection];
+  const lignes=p && p[langue];
+  if (!lignes || !lignes.length) {message.textContent='Section '+langue+' absente.';return;}
+  const vue=langue==='ANGLAIS'?va:vf;
+  const numero=Math.min(lignes.length-1,Math.max(0,ligneVisible(vue)));
+  const index=lignes[numero].indexSource;
+  if (retourLigne.checked) {
+    const position=debutLigne(source.value,index);
+    const y=hauteurPrefixe(source,source.value.slice(0,position));
+    if (donnerFocus) { source.focus({preventScroll:true}); source.setSelectionRange(position,position); }
+    source.scrollTop=Math.max(0,y-parseFloat(getComputedStyle(source).paddingTop||0));
+  } else {
+    if (donnerFocus) source.focus({preventScroll:true});
+    source.scrollTop=index*hauteurLigne(source);
+  }
+  source.scrollLeft=0;
+  message.textContent=(langue==='ANGLAIS' && p.sourceAnglais ? 'Référence anglaise : position de la balise [@'+p.reference+']. ' : 'Texte original : '+langue.toLowerCase()+', vers '+(numero+1)+' de « '+p.titre+' ». ');
+}
+function preparerOnglets() {
+  onglets.replaceChildren();
+  for(let i=0;i<poemes.length;i++) {
+    const b=document.createElement('button');
+    b.textContent=titreCourt(poemes[i].titre); b.title=poemes[i].titre;
+    b.dataset.poeme=String(i);
+    const statuts=poemes[i].statuts;
+    const valide=statuts.length===0 || (statuts.length===1 && statuts[0]==='STATUT=VALIDE');
+    b.dataset.valide=String(valide);
+    b.title+=' — '+(valide?'Validé':'Non validé');
+    b.setAttribute('role','tab');
+    b.addEventListener('click',()=>{afficherPoeme(i); rejoindre(poemes[i].ANGLAIS.length?'ANGLAIS':'FRANCAIS',false);});
+    onglets.appendChild(b);
+  }
+  for(const [drapeau,langue] of [['🇬🇧','ANGLAIS'],['🇫🇷','FRANCAIS']]) {
+    const b=document.createElement('button');b.className='navigation';
+    b.textContent=drapeau;b.title='Rejoindre le premier vers visible en '+langue.toLowerCase();
+    b.setAttribute('aria-label',b.title);
+    b.addEventListener('click',()=>rejoindre(langue));onglets.appendChild(b);
+  }
+}
+function ajouterPoeme(texte) {
+  const separateur = !texte ? '' : texte.endsWith('\n\n') ? '' : texte.endsWith('\n') ? '\n' : '\n\n';
+  const debut = texte + separateur;
+  const bloc = '[POEME]\n\n[TITRE_FR]\n\nSTATUT=A VALIDER\n[ANGLAIS]\n[FRANCAIS]\n[/POEME]';
+  return {texte:debut+bloc, position:debut.length+'[POEME]\n'.length};
+}
+document.getElementById('nouveauPoeme').addEventListener('click',()=>{
+  const avant=source.value;
+  const ajout=ajouterPoeme(avant);
+  const debut=source.selectionStart, fin=source.selectionEnd;
+  source.focus({preventScroll:true});
+  source.setSelectionRange(avant.length,avant.length);
+  // Insertion native : conserve l’historique Ctrl+Z du navigateur.
+  try { document.execCommand('insertText',false,ajout.texte.slice(avant.length)); }
+  catch (_) { /* Vérification du résultat ci-dessous. */ }
+  if (source.value!==ajout.texte) {
+    source.setSelectionRange(debut,fin);
+    message.textContent='Insertion avec annulation indisponible. Ajoutez le bloc manuellement.';
+    return;
+  }
+  afficherEspacesSource();
+  source.setSelectionRange(ajout.position,ajout.position);
+  source.scrollTop=source.scrollHeight;
+  source.scrollLeft=0;
+  if (voirEspaces.checked) {miroirSource.scrollTop=source.scrollTop;miroirSource.scrollLeft=0;}
+  message.textContent='Nouveau poème ajouté. Cliquez sur Numéroter après avoir complété le texte.';
+  enregistrerBrouillon();
+});
+
+document.getElementById('numeroter').addEventListener('click',()=>{
+  const r=numeroter(source.value);
+  if (resultat.value && resultat.value!==r.texte && !autoriserRemplacement()) return;
+  resultat.value=r.texte;
+  afficherBilanGlobal(r.poemes);
+  poemes=r.poemes.filter(p=>p.ANGLAIS.length||p.FRANCAIS.length);
+  zone.hidden=poemes.length===0;
+  if (!poemes.length) {bilan.textContent='Aucune section [ANGLAIS] ou [FRANCAIS] trouvée.';onglets.replaceChildren();va.value=vf.value='';}
+  else {preparerOnglets();afficherPoeme(0);}
+  const erreurs=poemes.reduce((n,p)=>n+p.erreurs.length,0);
+  message.textContent=erreurs ? 'Numérotation terminée avec '+erreurs+' erreur(s) de référence. Consultez les onglets.' : 'Numérotation terminée.';
+  enregistrerBrouillon();
+});
+
+document.getElementById('copier').addEventListener('click', async () => {
+  if (!resultat.value) { message.textContent = 'Aucun résultat à copier.'; return; }
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('indisponible');
+    await navigator.clipboard.writeText(resultat.value);
+    message.textContent = 'Résultat copié dans le presse-papiers.';
+  } catch (_) {
+    resultat.focus(); resultat.select();
+    message.textContent = 'Copie automatique indisponible : utilisez Copier dans le menu de sélection.';
+  }
+});
+
+document.getElementById('coller').addEventListener('click', async () => {
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('indisponible');
+    const texte = await navigator.clipboard.readText();
+    if (!autoriserRemplacement()) return;
+    source.value = texte; afficherEspacesSource();
+    nomFichierActuel = ''; afficherNomFichier();
+    afficherBilanGlobal([]);
+    message.textContent = 'Texte collé.';
+    enregistrerBrouillon();
+  } catch (_) {
+    source.focus();
+    message.textContent = 'Collage automatique indisponible : appui long dans la zone, puis Coller.';
+  }
+});
+
+const panneauHistorique=document.getElementById('historique');
+const listeBrouillons=document.getElementById('listeBrouillons');
+document.getElementById('fermerHistorique').onclick=()=>{panneauHistorique.hidden=true;};
+document.getElementById('restaurer').onclick=()=>{
+  panneauHistorique.hidden=false; listeBrouillons.replaceChildren();
+  try {
+    const h=lireHistorique();
+    if (!h.length) listeBrouillons.textContent='Aucun brouillon précédent disponible.';
+    for (const b of h) {
+      const ligne=document.createElement('div'); ligne.style.margin='8px 0';
+      const bouton=document.createElement('button'); bouton.className='secondary';
+      bouton.textContent='Restaurer';
+      const info=document.createElement('span');
+      info.textContent=' '+(b.date?new Date(b.date).toLocaleString('fr-FR'):'Date inconnue')+' — '+(b.nomFichier||'Texte sans nom')+' — '+(b.source||'').length+' caractères : '+(b.source||'').replace(/\s+/g,' ').slice(0,90);
+      bouton.onclick=()=>{
+        if (!confirm('Restaurer ce brouillon ? Le texte actuel sera conservé si possible.')) return;
+        if (!autoriserRemplacement()) return;
+        clearTimeout(minuterieSauvegarde);
+        source.value=b.source||''; resultat.value=b.resultat||''; nomFichierActuel=b.nomFichier||'';
+        afficherNomFichier(); afficherEspacesSource(); afficherBilanGlobal([]); poemes=[]; onglets.replaceChildren(); va.value=vf.value=''; zone.hidden=true;
+        bilan.textContent='Brouillon restauré. Cliquez sur Numéroter pour reconstruire les onglets.';
+        enregistrerBrouillon(); panneauHistorique.hidden=true;
+      };
+      ligne.append(bouton,info); listeBrouillons.append(ligne);
+    }
+  } catch (_) { listeBrouillons.textContent='Historique inaccessible.'; }
+};
+// Défilement vertical synchronisé, sans boucler sur les événements de scroll.
+let synchronisation = false;
+function synchroniser(depart, arrivee) {
+  if (synchronisation) return;
+  synchronisation = true;
+  arrivee.scrollTop = depart.scrollTop;
+  requestAnimationFrame(() => { synchronisation = false; });
+}
+va.addEventListener('scroll', () => synchroniser(va, vf));
+vf.addEventListener('scroll', () => synchroniser(vf, va));
+</script>
+</body>
+</html>
