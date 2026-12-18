@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="fr">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>ArithmeticBenchmark V0.4.0 — GMP-WASM</title>
+	<style>
+		:root { color-scheme: light; font-family: system-ui, sans-serif; background: #f3f5f8; color: #172338; }
+		* { box-sizing: border-box; }
+		body { margin: 0; }
+		main { max-width: 1050px; margin: auto; padding: 24px 16px 48px; }
+		h1 { margin: 0; font-size: clamp(1.45rem, 3vw, 2rem); }
+		h2 { margin: 0 0 14px; font-size: 1.15rem; }
+		header p { color: #526179; margin: 8px 0 20px; }
+		section { background: white; border: 1px solid #d5dde8; border-radius: 12px; padding: 18px; margin: 15px 0; }
+		.controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+		label { display: grid; gap: 5px; font-weight: 600; flex: 1 1 220px; }
+		label.repeat { flex: 0 1 95px; }
+		select, input, button { font: inherit; border: 1px solid #9cacbf; border-radius: 7px; padding: 10px; min-height: 44px; }
+		select, input { width: 100%; background: white; color: inherit; }
+		button { cursor: pointer; font-weight: 650; color: #172338; background: #f7f9fc; }
+		button.primary { background: #2857a1; border-color: #2857a1; color: white; }
+		button:disabled { opacity: .48; cursor: default; }
+		#status { background: #eef4fc; border-radius: 7px; padding: 12px; margin-top: 16px; overflow-wrap: anywhere; }
+		#initialization { color: #526179; font-size: .9rem; margin-bottom: 0; }
+		#elapsed { font-variant-numeric: tabular-nums; }
+		.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 13px; }
+		.table-wrap { overflow-x: auto; }
+		table { border-collapse: collapse; width: 100%; font-size: .9rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+		th, td { padding: 10px 8px; text-align: right; border-bottom: 1px solid #e3e9f1; }
+		th:first-child, td:first-child { text-align: left; }
+		th { color: #526179; }
+		tbody tr:hover { background: #f8fafc; }
+		.ok { color: #147247; font-weight: 700; }
+		.fail { color: #ab2532; font-weight: 700; }
+		details { margin-top: 10px; border: 1px solid #d5dde8; padding: 12px; border-radius: 8px; }
+		summary { cursor: pointer; font-weight: 600; }
+		pre { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+		.note { color: #526179; line-height: 1.45; font-size: .9rem; }
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<h1>ArithmeticBenchmark V0.4.0</h1>
+			<p>GMP WebAssembly · Banc d’essai indépendant</p>
+		</header>
+		<section>
+			<h2>Calculs</h2>
+			<div class="controls">
+				<label>Test
+					<select id="test">
+						<option value="smoke">Test initial (F100, 100!, M127)</option>
+						<option value="native">Suite native (7 calculs)</option>
+						<option value="fib4m">F(4 000 000)</option>
+						<option value="mersenne">Mersenne progressif (3 calculs)</option>
+						<option value="huge">Mersenne M136279841 (challenge)</option>
+					</select>
+				</label>
+				<label class="repeat">Essais
+					<input type="number" id="repeats" min="1" max="3" value="1" step="1">
+				</label>
+				<button class="primary" id="run">Calculer</button>
+				<button id="stop" disabled>Arrêter</button>
+				<button id="reset">Réinitialiser GMP</button>
+			</div>
+			<div id="status" role="status" aria-live="polite">Prêt.</div>
+			<p id="initialization">Initialisation non effectuée.</p>
+			<p id="elapsed" class="note"></p>
+		</section>
+		<section>
+			<h2>Résultats</h2>
+			<div class="actions">
+				<button id="csv" disabled>Exporter CSV</button>
+				<button id="txt" disabled>Exporter TXT</button>
+				<button id="clear" disabled>Effacer</button>
+			</div>
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr><th>Calcul</th><th>Essai</th><th>Chiffres</th><th>Calcul (ms)</th><th>Décimal (ms)</th><th>Transfert (ms)</th><th>Total (ms)</th><th>Vérification</th></tr>
+					</thead>
+					<tbody id="results"></tbody>
+				</table>
+			</div>
+			<p class="note">Total = arithmétique + préparation/conversion décimale GMP + copie/décodage JavaScript, hors initialisation, hash et affichage. Les 50 premiers et derniers chiffres, SHA-256 et mémoire linéaire WASM sont disponibles dans les détails.</p>
+			<div id="details"></div>
+		</section>
+		<p class="note">GMP-WASM 1.3.2 est chargé depuis <a href="https://github.com/Daninet/gmp-wasm">gmp-wasm (LGPL-3.0)</a> via jsDelivr. Connexion nécessaire au chargement initial. Zêta et FLINT seront traités séparément. Aucun test de primalité.</p>
+	</main>
+	<script type="text/plain" id="worker-code">
+"use strict";
+
+const dependency = "https://cdn.jsdelivr.net/npm/gmp-wasm@1.3.2/dist/index.umd.min.js";
+let binding = null;
+
+async function initialize()
+{
+	if (binding)
+		return { loadMs: 0, initMs: 0, warm: true };
+	const start = performance.now();
+	importScripts(dependency);
+	const loaded = performance.now();
+	binding = (await gmp.init()).binding;
+	return { loadMs: loaded - start, initMs: performance.now() - loaded, warm: false };
+}
+
+async function calculate(test)
+{
+	const b = binding;
+	const p = b.mpz_t();
+	let buffer = 0;
+	let initialized = false;
+	try
+	{
+		b.mpz_init(p);
+		initialized = true;
+		const start = performance.now();
+		switch (test.operation)
+		{
+			case "Fibonacci": b.mpz_fib_ui(p, test.index); break;
+			case "Factorielle": b.mpz_fac_ui(p, test.index); break;
+			case "Mersenne":
+				b.mpz_set_ui(p, 0);
+				b.mpz_setbit(p, test.index);
+				b.mpz_sub_ui(p, p, 1);
+				break;
+			default: throw new Error("Opération inconnue");
+		}
+		const computed = performance.now();
+		const capacity = b.mpz_sizeinbase(p, 10) + 2;
+		buffer = b.malloc(capacity);
+		if (!buffer) throw new Error("Allocation décimale impossible");
+		b.mpz_get_str(buffer, 10, p);
+		const converted = performance.now();
+		// Refresh the WASM memory view after possible memory growth.
+		const mem = b.mem.subarray(buffer, buffer + capacity);
+		const end = mem.indexOf(0);
+		if (end === -1) throw new Error("Chaîne GMP non terminée");
+		const bytes = mem.slice(0, end);
+		const decimal = new TextDecoder("ascii", { fatal: true }).decode(bytes);
+		const transferred = performance.now();
+		const sha = await crypto.subtle.digest("SHA-256", bytes);
+		const hash = Array.from(new Uint8Array(sha), v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+		const first = decimal.slice(0, 50);
+		const last = decimal.slice(-50);
+		const verified = performance.now();
+		let valid = "NON RÉFÉRENCÉ";
+		if (test.sha)
+			valid = decimal.length === test.digits && hash === test.sha ? "OK SHA-256" : "ÉCHEC";
+		else if (test.first)
+			valid = decimal.length === test.digits && first === test.first && last === test.last ? "OK extraits" : "ÉCHEC";
+		return {
+			operation: test.operation, index: test.index, digits: decimal.length, hash, first, last, valid,
+			arithmeticMs: computed - start, conversionMs: converted - computed,
+			transferMs: transferred - converted, totalMs: transferred - start,
+			hashMs: verified - transferred, wasmMiB: b.mem.buffer.byteLength / 1048576
+		};
+	}
+	finally
+	{
+		if (buffer) b.free(buffer);
+		if (initialized) b.mpz_clear(p);
+		b.mpz_t_free(p);
+	}
+}
+
+self.onmessage = async ({ data }) =>
+{
+	try
+	{
+		self.postMessage({ type: "progress", message: "Initialisation de GMP-WASM…" });
+		const init = await initialize();
+		self.postMessage({ type: "initialized", ...init });
+		for (let run = 1; run <= data.repeats; run++)
+		{
+			for (const test of data.tests)
+			{
+				self.postMessage({ type: "progress", message: test.operation + " (" + test.index + "), essai " + run + "/" + data.repeats });
+				const result = await calculate(test);
+				self.postMessage({ type: "result", run, ...result });
+			}
+		}
+		self.postMessage({ type: "done" });
+	}
+	catch (error)
+	{
+		self.postMessage({ type: "error", message: error instanceof Error ? error.message : String(error) });
+	}
+};
+
+	</script>
+	<script>
+const smoke = [
+	{
+		"operation": "Fibonacci",
+		"index": 100,
+		"digits": 21,
+		"sha": "9F3CD0550139D594DF1A95C59B7CAC2469E3F594EAD276485B23A5016F09E830"
+	},
+	{
+		"operation": "Factorielle",
+		"index": 100,
+		"digits": 158,
+		"sha": "FB1BCC25C888FFC3D1A5F56B7A32BA89B9AE39F815FFEA45FAA8F419B321CB81"
+	},
+	{
+		"operation": "Mersenne",
+		"index": 127,
+		"digits": 39,
+		"sha": "9A6ADEA8028D2F75C255AA042C81CD01BB0B98D627C681E268CF758D48F17A0B"
+	}
+];
+const native = [
+	{
+		"operation": "Factorielle",
+		"index": 10000,
+		"digits": 35660,
+		"sha": "F17F312BE51414EC57F0FDA0B1589003663A505DF1EF2AAFAC40BB3BE2E46C8E"
+	},
+	{
+		"operation": "Factorielle",
+		"index": 30000,
+		"digits": 121288,
+		"sha": "CB7761B716BC89DB93454B8A4E5A9A3BD58A36C63A7838E84D7915EF4B933C11"
+	},
+	{
+		"operation": "Factorielle",
+		"index": 40000,
+		"digits": 166714,
+		"sha": "E5D5F4111DA31B464FD1A7749E37B6843EB6B9B6A72927349B8320D1C9E37331"
+	},
+	{
+		"operation": "Factorielle",
+		"index": 100000,
+		"digits": 456574,
+		"sha": "820239691EF9B4887957093BB745A1AC33D3184B272DB3E9A0D0A37062A13399"
+	},
+	{
+		"operation": "Fibonacci",
+		"index": 100000,
+		"digits": 20899,
+		"sha": "9FE22F691A91170DA9006226D479AD986B2F92021B7045ECFB0A5091B641B802"
+	},
+	{
+		"operation": "Fibonacci",
+		"index": 1000000,
+		"digits": 208988,
+		"sha": "AEF6E8C19DF607AA07940F2ABDE8460D1B34C18DF1A6F46B5FC04DFE9BE51706"
+	},
+	{
+		"operation": "Fibonacci",
+		"index": 4000000,
+		"digits": 835951,
+		"sha": "8CEEE0F7DE5601977A1A9BF54FBDB7CEE4D01DF98BA5B3047C843C187BEEDD6D"
+	}
+];
+const mersenne = [
+	{
+		"operation": "Mersenne",
+		"index": 100000
+	},
+	{
+		"operation": "Mersenne",
+		"index": 1000000
+	},
+	{
+		"operation": "Mersenne",
+		"index": 10000000
+	},
+	{
+		"operation": "Mersenne",
+		"index": 136279841,
+		"digits": 41024320,
+		"first": "88169432750383326555393910037811735897120735450906",
+		"last": "64170715060409404509622104665555076706219486871551"
+	}
+];
+
+"use strict";
+
+const $ = id => document.getElementById(id);
+const results = [];
+const sessions = [];
+let worker = null;
+let busy = false;
+let start = 0;
+let session = null;
+const fmt = n => Number(n).toFixed(3);
+const csvFields = ["session","operation","index","run","digits","hash","valid","arithmeticMs","conversionMs","transferMs","totalMs","hashMs","wasmMiB","first","last"];
+
+function setBusy(value)
+{
+	busy = value;
+	for (const id of ["run","reset","test","repeats","clear"])
+		$(id).disabled = value || (id === "clear" && !results.length);
+	$("stop").disabled = !value;
+}
+
+function end(message)
+{
+	session.status = message;
+	session.elapsedMs = performance.now() - start;
+	$("elapsed").textContent = "Temps utilisateur : " + fmt(session.elapsedMs) + " ms";
+	$("status").textContent = message;
+	setBusy(false);
+}
+
+function disposeWorker()
+{
+	if (worker) worker.terminate();
+	worker = null;
+}
+
+function createWorker()
+{
+	const url = URL.createObjectURL(new Blob([$("worker-code").textContent], { type: "application/javascript" }));
+	try
+	{
+		const w = new Worker(url);
+		w.onmessage = ({ data: d }) =>
+		{
+			if (w !== worker) return;
+			switch (d.type)
+			{
+				case "progress": $("status").textContent = d.message; break;
+				case "initialized":
+					session.loadMs = d.loadMs;
+					session.initMs = d.initMs;
+					session.warm = d.warm;
+					$("initialization").textContent = d.warm ? "GMP-WASM déjà initialisé (chaud)." :
+						"Chargement : " + fmt(d.loadMs) + " ms · Initialisation : " + fmt(d.initMs) + " ms (nouveau Worker).";
+					break;
+				case "result": addResult(d); break;
+				case "done": end("Terminé."); break;
+				case "error": disposeWorker(); end("Erreur : " + d.message); break;
+			}
+		};
+		w.onerror = e =>
+		{
+			if (w !== worker) return;
+			disposeWorker();
+			end("Erreur du Worker : " + e.message);
+		};
+		return w;
+	}
+	finally
+	{
+		URL.revokeObjectURL(url);
+	}
+}
+
+function addResult(d)
+{
+	d.session = sessions.length;
+	results.push(d);
+	const tr = document.createElement("tr");
+	const label = d.operation + " (" + d.index + ")";
+	for (const value of [label,d.run,d.digits,fmt(d.arithmeticMs),fmt(d.conversionMs),fmt(d.transferMs),fmt(d.totalMs),d.valid])
+	{
+		const td = document.createElement("td");
+		td.textContent = value;
+		if (value === "ÉCHEC") td.className = "fail";
+		if (String(value).startsWith("OK ")) td.className = "ok";
+		tr.appendChild(td);
+	}
+	$("results").appendChild(tr);
+	const detail = document.createElement("details");
+	const summary = document.createElement("summary");
+	summary.textContent = label + " — essai " + d.run;
+	const pre = document.createElement("pre");
+	pre.textContent = "SHA-256 : " + d.hash + "\nPremiers : " + d.first + "\nDerniers : " + d.last +
+		"\nHash : " + fmt(d.hashMs) + " ms\nMémoire linéaire WASM : " + fmt(d.wasmMiB) + " Mio";
+	detail.append(summary, pre);
+	$("details").appendChild(detail);
+	$("csv").disabled = $("txt").disabled = false;
+}
+
+$("run").onclick = () =>
+{
+	if (busy || !$("repeats").reportValidity()) return;
+	const type = $("test").value;
+	const repeats = Number($("repeats").value);
+	if (!Number.isInteger(repeats) || repeats < 1 || repeats > 3) return;
+	if (type === "huge" && !confirm("Ce test produit 41 millions de chiffres et peut épuiser la mémoire. Lancer un seul essai ?")) return;
+	const tests = { smoke, native, fib4m: native.filter(t => t.index === 4000000), mersenne: mersenne.slice(0,3), huge: mersenne.slice(-1) }[type];
+	session = { time: new Date().toISOString(), suite: type, repeats: type === "huge" ? 1 : repeats, status: "En cours" };
+	sessions.push(session);
+	start = performance.now();
+	$("elapsed").textContent = "";
+	setBusy(true);
+	try
+	{
+		if (!worker) worker = createWorker();
+		worker.postMessage({ tests, repeats: session.repeats });
+	}
+	catch (error)
+	{
+		disposeWorker();
+		end("Erreur : " + error.message);
+	}
+};
+
+$("stop").onclick = () =>
+{
+	if (!busy) return;
+	disposeWorker();
+	end("Interrompu. Les résultats terminés sont conservés.");
+	$("initialization").textContent = "Worker arrêté. La prochaine initialisation sera neuve.";
+};
+
+$("reset").onclick = () =>
+{
+	disposeWorker();
+	$("initialization").textContent = "GMP réinitialisé. Le prochain essai recrée le Worker.";
+	$("status").textContent = "Prêt.";
+};
+
+$("clear").onclick = () =>
+{
+	results.length = 0;
+	sessions.length = 0;
+	$("results").replaceChildren();
+	$("details").replaceChildren();
+	$("csv").disabled = $("txt").disabled = $("clear").disabled = true;
+	$("elapsed").textContent = "";
+};
+
+function download(name, text, mime)
+{
+	const url = URL.createObjectURL(new Blob([text], {type:mime}));
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = "ArithmeticBenchmark_WASM_V0.4.0_" + new Date().toISOString().replace(/[:.]/g,"-") + "." + name;
+	a.click();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$("csv").onclick = () =>
+{
+	const lines = [csvFields.join(";"), ...results.map(r => csvFields.map(k => typeof r[k] === "number" && k.endsWith("Ms") ? fmt(r[k]) : r[k]).join(";"))];
+	download("csv", lines.join("\r\n") + "\r\n", "text/csv;charset=utf-8");
+};
+
+$("txt").onclick = () =>
+{
+	let report = "ArithmeticBenchmark WASM V0.4.0\nNavigateur : " + navigator.userAgent + "\n";
+	report += sessions.map((s,i) => "Session " + (i+1) + " : " + JSON.stringify(s)).join("\n") + "\n\n";
+	for (const r of results)
+		report += csvFields.map(k => k + ": " + r[k]).join("\n") + "\n\n";
+	download("txt", report, "text/plain;charset=utf-8");
+};
+	</script>
+</body>
+</html>
