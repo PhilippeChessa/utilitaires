@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="fr">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>ArithmeticBenchmark V0.5.0 — Zéros de Zêta</title>
+	<style>
+		:root { color-scheme:light; font-family:system-ui,sans-serif; background:#f3f5f8; color:#172338; }
+		* { box-sizing:border-box; }
+		body { margin:0; }
+		main { max-width:1100px; margin:auto; padding:24px 16px 48px; }
+		h1 { margin:0; font-size:clamp(1.45rem,3vw,2rem); }
+		h2 { margin:0 0 14px; font-size:1.15rem; }
+		header p,.note { color:#526179; line-height:1.45; }
+		section { background:white; border:1px solid #d5dde8; border-radius:12px; padding:18px; margin:15px 0; min-width:0; }
+		.controls { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+		label.field { display:grid; gap:5px; font-weight:600; flex:1 1 124px; }
+		label.wide { flex:2 1 260px; }
+		label.small { flex:0 1 100px; }
+		select,input,button,textarea { font:inherit; border:1px solid #9cacbf; border-radius:7px; padding:10px; min-height:44px; color:inherit; }
+		select,input:not([type=checkbox]),textarea { width:100%; background:white; }
+		button { cursor:pointer; font-weight:650; background:#f7f9fc; }
+		button.primary { background:#2857a1; border-color:#2857a1; color:white; }
+		button:disabled { opacity:.48; cursor:default; }
+		.check { display:flex; align-items:center; gap:8px; margin:12px 0; }
+		input[type=checkbox] { width:20px; min-height:auto; height:20px; }
+		#status { background:#eef4fc; border-radius:7px; padding:12px; margin-top:16px; overflow-wrap:anywhere; }
+		#runtime,#elapsed { font-size:.9rem; color:#526179; margin:8px 0 0; }
+		.actions { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:13px; }
+		.table-wrap { overflow-x:auto; }
+		table { border-collapse:collapse; width:100%; font-size:.9rem; white-space:nowrap; font-variant-numeric:tabular-nums; }
+		th,td { padding:10px 8px; border-bottom:1px solid #e3e9f1; text-align:right; }
+		th:first-child,td:first-child { text-align:left; }
+		th { color:#526179; }
+		td.ok { color:#147247; font-weight:700; } td.fail { color:#ab2532; font-weight:700; }
+		details { margin-top:10px; border:1px solid #d5dde8; padding:12px; border-radius:8px; }
+		summary { font-weight:600; cursor:pointer; }
+		pre { margin-bottom:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.9rem; }
+		.note { font-size:.9rem; }
+		.hidden { display:none !important; }
+		#refs { font-family:monospace; }
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<h1>ArithmeticBenchmark V0.5.0</h1>
+			<p>Zéros non triviaux de ζ · Pyodide / mpmath</p>
+		</header>
+		<section>
+			<h2>Calculs</h2>
+			<div class="controls">
+				<label class="field wide">Test
+					<select id="suite">
+						<option value="quick">Suite rapide (1, 100, 1 000, 10 000)</option>
+						<option value="full">Suite complète (jusqu'à 1 000 000)</option>
+						<option value="single">Rang individuel</option>
+						<option value="series">Zéros consécutifs</option>
+					</select>
+				</label>
+				<label class="field hidden" id="rankField">Rang de départ
+					<input type="number" id="rank" min="1" max="1000000" step="1" value="100000">
+				</label>
+				<label class="field small hidden" id="countField">Nombre
+					<input type="number" id="count" min="1" max="100" step="1" value="10">
+				</label>
+				<label class="field">Décimales
+					<select id="decimals"><option>50</option><option>100</option><option>1000</option></select>
+				</label>
+				<label class="field small">Essais
+					<input type="number" id="repeats" min="1" max="3" step="1" value="1">
+				</label>
+				<label class="field">Limite par zéro (s)
+					<input type="number" id="timeout" min="0" max="3600" step="1" value="120">
+				</label>
+			</div>
+			<label class="check"><input type="checkbox" id="residual"> Calculer aussi le résidu |Z(t)| (plus lent, facultatif)</label>
+			<div class="controls">
+				<button class="primary" id="run">Calculer</button>
+				<button id="stop" disabled>Arrêter</button>
+				<button id="reset">Réinitialiser Python</button>
+			</div>
+			<div id="status" role="status" aria-live="polite">Prêt.</div>
+			<p id="runtime">Pyodide non initialisé.</p>
+			<p id="elapsed"></p>
+			<p class="note">Limite 0 = illimitée. La précision est le nombre de décimales après le point ; des chiffres de garde sont ajoutés au calcul. Le premier démarrage télécharge Pyodide et mpmath. Les grandes précisions et les grands rangs peuvent être très lents.</p>
+		</section>
+		<section>
+			<h2>Résultats</h2>
+			<div class="actions">
+				<button id="csv" disabled>Exporter CSV</button>
+				<button id="txt" disabled>Exporter TXT</button>
+				<button id="clear" disabled>Effacer</button>
+			</div>
+			<div class="table-wrap">
+				<table>
+					<thead><tr><th>Rang</th><th>Décimales</th><th>Essai</th><th>Calcul (ms)</th><th>Décimal (ms)</th><th>Total (ms)</th><th>Vérification</th></tr></thead>
+					<tbody id="results"></tbody>
+				</table>
+			</div>
+			<p class="note">Total : aller-retour Worker, calcul et conversion, avec résidu si demandé. Chargement/initialisation à part. Les détails et les exports contiennent l'ordonnée entière à la précision retenue. Un accord avec une référence ne garantit pas les décimales au-delà de sa précision ni une preuve mathématique du rang.</p>
+			<div id="details"></div>
+		</section>
+		<section>
+			<h2>Références LMFDB</h2>
+			<p class="note">Le contrôle CPython embarqué utilise la même bibliothèque mpmath, ce n'est pas une référence indépendante. Pour contrôler contre les données de David Platt, ouvrir la <a id="lmfdb" href="https://www.lmfdb.org/zeros/zeta/" target="_blank" rel="noopener">LMFDB</a>, puis coller les lignes du téléchargement texte (rang, espace, ordonnée à 31 décimales). Incertitude absolue LMFDB : ±2,5 × 10⁻³¹, plus arrondis d'affichage. Aucune requête automatique ni contournement du site.</p>
+			<label class="field">Valeurs LMFDB (facultatif)
+				<textarea id="refs" rows="4" placeholder="Rang ordonnée"></textarea>
+			</label>
+			<div class="controls"><button id="importRefs">Importer les références</button><button id="clearRefs">Effacer les références LMFDB</button></div>
+			<p id="refsStatus" class="note" role="status"></p>
+		</section>
+		<p class="note">Pyodide 0.27.7 via jsDelivr · <a href="https://mpmath.org/doc/current/functions/zeta.html#mpmath.zetazero">mpmath.zetazero</a> · aucun Python à installer. L'interface reste indépendante d'UltraCalc.</p>
+	</main>
+	<script type="text/plain" id="worker-code">
+const PYTHON_SOURCE = "\"\"\"Numerical kernel for ArithmeticBenchmark V0.5.0 (mpmath 1.3.0).\"\"\"\nimport json\nimport time\nimport sys\nimport mpmath as mp\n\ndef calculate_zero(n, decimals, reference=None, residual=False):\n\t\"\"\"Return a rounded ordinate, timings and optional independent reference comparison.\"\"\"\n\tif not isinstance(n, int) or not 1 <= n <= 1_000_000:\n\t\traise ValueError(\"Rang hors limites\")\n\tif not isinstance(decimals, int) or decimals not in (50, 100, 1000):\n\t\traise ValueError(\"Précision non autorisée\")\n\t# mp.dps is significant digits; include digits before the decimal point and guard digits.\n\tworking_dps = decimals + len(str(n)) + 15\n\twith mp.workdps(working_dps):\n\t\tstart = time.perf_counter()\n\t\tzero = mp.zetazero(n)\n\t\tcalculated = time.perf_counter()\n\t\tordinate = zero.imag\n\t\tinteger_digits = len(str(int(ordinate)))\n\t\ttext = mp.nstr(ordinate, decimals + integer_digits, strip_zeros=False,\n\t\t\tmin_fixed=-mp.inf, max_fixed=mp.inf)\n\t\tif len(text.split(\".\")[-1]) != decimals or not \".\" in text:\n\t\t\traise ArithmeticError(\"Nombre de décimales inattendu\")\n\t\tformatted = time.perf_counter()\n\t\t# Reference check is intentionally limited to the source accuracy.\n\t\tcheck = \"NON RÉFÉRENCÉ\"\n\t\tdifference = \"\"\n\t\tsource = \"\"\n\t\tif reference:\n\t\t\tsource = reference[\"source\"]\n\t\t\tref = reference[\"value\"]\n\t\t\tdelta = abs(mp.mpf(text) - mp.mpf(ref))\n\t\t\tref_decimals = len(ref.split(\".\")[-1])\n\t\t\ttol = mp.mpf(\"0.5\") * mp.power(10, -ref_decimals) + mp.mpf(\"0.5\") * mp.power(10, -decimals)\n\t\t\tif source == \"LMFDB\":\n\t\t\t\ttol += mp.power(2, -102)\n\t\t\telse:\n\t\t\t\t# Same-library native reference: small rounding allowance only.\n\t\t\t\ttol += mp.power(10, -ref_decimals)\n\t\t\tcheck = (\"OK \" if delta <= tol else \"ÉCHEC \") + source\n\t\t\tdifference = mp.nstr(delta, 8)\n\t\tresidual_value = \"\"\n\t\tresidual_ms = 0.0\n\t\tif residual:\n\t\t\tstart_residual = time.perf_counter()\n\t\t\t# Check the rounded ordinate, not the higher-precision internal result.\n\t\t\tresidual_value = mp.nstr(abs(mp.siegelz(mp.mpf(text))), 8)\n\t\t\tresidual_ms = (time.perf_counter() - start_residual) * 1000\n\t\treturn {\n\t\t\t\"rank\": n, \"decimals\": decimals, \"workingDps\": working_dps,\n\t\t\t\"ordinate\": text, \"computeMs\": (calculated - start) * 1000,\n\t\t\t\"formatMs\": (formatted - calculated) * 1000,\n\t\t\t\"residual\": residual_value, \"residualMs\": residual_ms,\n\t\t\t\"verification\": check, \"reference\": reference[\"value\"] if reference else \"\",\n\t\t\t\"referenceSource\": source, \"difference\": difference,\n\t\t}\n\ndef runtime_info():\n\treturn {\"python\": sys.version.split()[0], \"mpmath\": mp.__version__}\n";
+"use strict";
+
+const CDN = "https://cdn.jsdelivr.net/pyodide/v0.27.7/full/";
+let runtime = null;
+let initializing = null;
+
+async function initialize()
+{
+	if (runtime) return {warm:true, loadMs:0, packageMs:0, ...runtime.info};
+	if (initializing) return initializing;
+	initializing = (async () =>
+	{
+		const start = performance.now();
+		importScripts(CDN + "pyodide.js");
+		const python = await loadPyodide({indexURL:CDN});
+		const loaded = performance.now();
+		await python.loadPackage("mpmath");
+		python.runPython(PYTHON_SOURCE);
+		const info = JSON.parse(python.runPython("json.dumps(runtime_info())"));
+		runtime = {python, info};
+		return {warm:false,loadMs:loaded-start,packageMs:performance.now()-loaded,...info};
+	})();
+	try {return await initializing;}
+	finally {initializing = null;}
+}
+
+self.onmessage = async ({data}) =>
+{
+	try
+	{
+		if (data.type === "init")
+		{
+			self.postMessage({type:"initialized", ...(await initialize())});
+			return;
+		}
+		if (data.type !== "calculate" || !runtime) throw Error("Worker non initialisé");
+		const {rank, decimals, residual, token} = data;
+		if (!Number.isSafeInteger(rank) || rank < 1 || rank > 1000000 || ![50,100,1000].includes(decimals))
+			throw Error("Paramètres invalides");
+		const start = performance.now();
+		const result = JSON.parse(runtime.python.runPython(
+			"json.dumps(calculate_zero(" + rank + ", " + decimals + ", None, " + (residual ? "True" : "False") + "))"
+		));
+		result.workerMs = performance.now() - start;
+		self.postMessage({type:"result",token,result});
+	}
+	catch (error)
+	{
+		self.postMessage({type:"error",message:String(error)});
+	}
+};
+
+	</script>
+	<script>
+"use strict";
+
+function compareReference(ordinate, reference)
+{
+	if (!reference) return {verification:"NON RÉFÉRENCÉ",reference:"",referenceSource:"",difference:"",referenceDecimals:null};
+	const a = ordinate.split(".");
+	const b = reference.value.split(".");
+	if (!/^\d+\.\d+$/.test(ordinate) || !/^\d+\.\d+$/.test(reference.value)) throw Error("Décimales de référence invalides");
+	const ad = a[1].length, bd = b[1].length;
+	const scale = Math.max(ad,bd,32)+1;
+	const pow = n => 10n ** BigInt(n);
+	const toInt = x => BigInt(x[0]+x[1]) * pow(scale-x[1].length);
+	const x = toInt(a), y = toInt(b);
+	const delta = x > y ? x-y : y-x;
+	// Rounding of the two decimal strings, plus the stated absolute LMFDB uncertainty.
+	const tolerance = 5n*pow(scale-ad-1)+5n*pow(scale-bd-1)
+		+ (reference.source === "LMFDB" ? 25n*pow(scale-32) : pow(scale-bd));
+	const digits = delta.toString();
+	const difference = delta === 0n ? "0" : digits[0]+(digits.length>1 ? "."+digits.slice(1,9) : "")+"e"+(digits.length-1-scale);
+	return {
+		verification:(delta <= tolerance ? "OK " : "ÉCHEC ")+reference.source,
+		reference:reference.value,referenceSource:reference.source,
+		difference,referenceDecimals:bd
+	};
+}
+
+function parseLMFDB(text)
+{
+	const result = {};
+	for (const [i,line] of text.split(/\r?\n/).entries())
+	{
+		if (!line.trim()) continue;
+		const m = line.trim().match(/^(\d+)\s+(\d+\.\d{30,40})$/);
+		if (!m) throw Error("Ligne "+(i+1)+" : format attendu rang espace ordonnée (30 à 40 décimales).");
+		const n = Number(m[1]);
+		if (!Number.isSafeInteger(n) || n<1 || n>1000000) throw Error("Rang hors limites, ligne "+(i+1));
+		if (result[n] && result[n].value !== m[2]) throw Error("Deux références différentes pour le rang "+n);
+		result[n] = {value:m[2],source:"LMFDB"};
+	}
+	if (!Object.keys(result).length) throw Error("Aucune valeur");
+	return result;
+}
+
+const NATIVE_REFERENCES = {
+  "1": {
+    "value": "14.1347251417346937904572519835624702707842571156992431756855674601499634298092567649490103931715610128",
+    "source": "CPython/mpmath"
+  },
+  "2": {
+    "value": "21.0220396387715549926284795938969027773343405249027817546295204035875985860688907997136585141801514195",
+    "source": "CPython/mpmath"
+  },
+  "3": {
+    "value": "25.0108575801456887632137909925628218186595496725579966724965420067450920984416442778402382245580624408",
+    "source": "CPython/mpmath"
+  },
+  "4": {
+    "value": "30.4248761258595132103118975305840913201815600237154401809621460369933293893332779202905842939020891106",
+    "source": "CPython/mpmath"
+  },
+  "5": {
+    "value": "32.9350615877391896906623689640749034888127156035170390092800034407848156086305510059388484961353487245",
+    "source": "CPython/mpmath"
+  },
+  "6": {
+    "value": "37.5861781588256712572177634807053328214055973508307932183330011136221490896185372647303291049458238035",
+    "source": "CPython/mpmath"
+  },
+  "7": {
+    "value": "40.9187190121474951873981269146332543957261659627772795361613036672532805287200712829960037198895468755",
+    "source": "CPython/mpmath"
+  },
+  "8": {
+    "value": "43.3270732809149995194961221654068057826456683718368714468788936855210883223050536264563493710631909336",
+    "source": "CPython/mpmath"
+  },
+  "9": {
+    "value": "48.0051508811671597279424727494275160416868440011444251177753125198140902164163082813303353723054009977",
+    "source": "CPython/mpmath"
+  },
+  "10": {
+    "value": "49.7738324776723021819167846785637240577231782996766621007819557504335116115157392787327075074009313301",
+    "source": "CPython/mpmath"
+  },
+  "100": {
+    "value": "236.5242296658162058024755079556629786895294952121891237009189609878191503842923328262614446040651740158",
+    "source": "CPython/mpmath"
+  },
+  "1000": {
+    "value": "1419.4224809459956864659890380799168192321006010641660163046908146846086764175930104179113432911792099875",
+    "source": "CPython/mpmath"
+  },
+  "10000": {
+    "value": "9877.7826540055011427740990706901235776224680517811159960054482740589555119173035077741132662008561172706",
+    "source": "CPython/mpmath"
+  },
+  "100000": {
+    "value": "74920.8274989941867938492009469183466202235552168015540934906315761266125515775842389074547418377755065296",
+    "source": "CPython/mpmath"
+  },
+  "1000000": {
+    "value": "600269.6770124449555212339142704907439681912579061890094365456220213610910557399487742006312036808411263566",
+    "source": "CPython/mpmath"
+  }
+};
+
+const $ = id => document.getElementById(id);
+const results = [], sessions = [];
+let lmfdbReferences = {};
+let worker = null, workerReady = false, runtimeInfo = null;
+let session = null, busy = false, queue = [], current = null, token = 0;
+let timer = null, ticker = null, started = 0, sent = 0;
+const fmt = x => Number.isFinite(x) ? x.toFixed(3) : "";
+const fields = ["session","rank","decimals","run","workingDps","computeMs","formatMs","residualMs","workerMs","totalMs","verification","referenceSource","referenceDecimals","reference","difference","residual","ordinate"];
+
+function updateMode()
+{
+	const suite = $("suite").value;
+	$("rankField").classList.toggle("hidden",suite !== "single" && suite !== "series");
+	$("countField").classList.toggle("hidden",suite !== "series");
+}
+$("suite").onchange = updateMode;
+updateMode();
+
+function setBusy(value)
+{
+	busy = value;
+	for (const id of ["suite","rank","count","decimals","repeats","timeout","residual","run","reset","importRefs","clearRefs","refs"])
+		$(id).disabled = busy;
+	$("stop").disabled = !busy;
+	$("clear").disabled = busy || !results.length;
+	$("csv").disabled = $("txt").disabled = !results.length && !sessions.length;
+}
+
+function stopTimer()
+{
+	if (timer !== null) clearTimeout(timer);
+	timer = null;
+}
+
+function disposeWorker()
+{
+	if (worker) worker.terminate();
+	worker = null; workerReady = false; runtimeInfo = null;
+}
+
+function finish(message, dispose = false)
+{
+	stopTimer();
+	if (ticker !== null) clearInterval(ticker);
+	ticker = null;
+	if (dispose)
+	{
+		disposeWorker();
+		$("runtime").textContent = "Worker arrêté. Prochain calcul : initialisation neuve.";
+	}
+	session.status = message;
+	session.elapsedMs = performance.now()-started;
+	session.completed = results.filter(r => r.session === session.id).length;
+	$("elapsed").textContent = "Temps utilisateur : "+fmt(session.elapsedMs)+" ms";
+	$("status").textContent = message;
+	queue = []; current = null;
+	setBusy(false);
+}
+
+function watch(ms,message)
+{
+	stopTimer();
+	if (ms>0) timer = setTimeout(()=>finish(message,true), ms);
+}
+
+function next()
+{
+	stopTimer();
+	if (!queue.length) return finish("Terminé.");
+	current = queue.shift();
+	current.token = ++token;
+	sent = performance.now();
+	$("status").textContent = "Calcul "+(session.total-queue.length)+"/"+session.total+" — rang "+current.rank.toLocaleString("fr-FR")+", "+current.decimals+" décimales (essai "+current.run+").";
+	watch(session.timeout*1000,"Délai dépassé au rang "+current.rank+". Résultats terminés conservés.");
+	worker.postMessage({type:"calculate",rank:current.rank,decimals:current.decimals,residual:session.residual,token:current.token});
+}
+
+function createWorker()
+{
+	const url = URL.createObjectURL(new Blob([$("worker-code").textContent],{type:"application/javascript"}));
+	let w;
+	try {w = new Worker(url);}
+	finally {URL.revokeObjectURL(url);}
+	w.onmessage = ({data}) =>
+	{
+		if (w !== worker || !busy) return;
+		if (data.type === "initialized")
+		{
+			stopTimer();
+			workerReady = true; runtimeInfo = data;
+			session.runtime = {python:data.python,mpmath:data.mpmath,pyodide:"0.27.7",loadMs:data.loadMs,packageMs:data.packageMs,warm:false};
+			$("runtime").textContent = "Python "+data.python+" · mpmath "+data.mpmath+" · Pyodide 0.27.7 — moteur : "+fmt(data.loadMs)+" ms · paquet : "+fmt(data.packageMs)+" ms.";
+			next();
+		}
+		else if (data.type === "result")
+		{
+			if (!current || data.token !== current.token) return;
+			stopTimer();
+			const r = {...data.result,session:session.id,run:current.run,totalMs:performance.now()-sent};
+			if (r.rank !== current.rank || r.decimals !== current.decimals || !/^\d+\.\d+$/.test(r.ordinate) || r.ordinate.split(".")[1].length !== r.decimals)
+				return finish("Erreur : résultat incohérent",true);
+			results.push(r);
+			renderRow(r);
+			$("csv").disabled = $("txt").disabled = false;
+			next();
+		}
+		else if (data.type === "error") finish("Erreur : "+data.message,true);
+	};
+	w.onerror = e => {if (w===worker && busy) finish("Erreur du Worker : "+e.message,true);};
+	return w;
+}
+
+function resultReference(rank)
+{
+	return lmfdbReferences[rank] || NATIVE_REFERENCES[rank] || null;
+}
+
+function renderRow(r)
+{
+	Object.assign(r,compareReference(r.ordinate,resultReference(r.rank)));
+	const tr = document.createElement("tr");
+	for(const value of [r.rank.toLocaleString("fr-FR"),r.decimals,r.run,fmt(r.computeMs),fmt(r.formatMs),fmt(r.totalMs),r.verification])
+	{
+		const td=document.createElement("td");
+		td.textContent=value;
+		if (String(value).startsWith("OK ")) td.className="ok";
+		if (String(value).startsWith("ÉCHEC ")) td.className="fail";
+		tr.appendChild(td);
+	}
+	$("results").appendChild(tr);
+	const detail=document.createElement("details");
+	const summary=document.createElement("summary");
+	const pre=document.createElement("pre");
+	summary.textContent="Rang "+r.rank.toLocaleString("fr-FR")+" — "+r.decimals+" décimales — essai "+r.run;
+	pre.textContent="t = "+r.ordinate+"\n\nPrécision de travail : "+r.workingDps+" chiffres significatifs\nCalcul : "+fmt(r.computeMs)+" ms\nConversion : "+fmt(r.formatMs)+" ms\nWorker : "+fmt(r.workerMs)+" ms\nTotal : "+fmt(r.totalMs)+" ms\n"+r.verification;
+	if(r.reference) pre.textContent+=" · référence : "+r.referenceDecimals+" décimales\nÉcart absolu : "+r.difference+"\nRéférence : "+r.reference;
+	if(r.residual) pre.textContent+="\nRésidu |Z(t)| : "+r.residual+" · "+fmt(r.residualMs)+" ms";
+	const link=document.createElement("a");
+	link.href="https://www.lmfdb.org/zeros/zeta/list?N="+r.rank+"&limit=1&format=plain";
+	link.target="_blank";link.rel="noopener";link.textContent="Ouvrir cette référence LMFDB";
+	detail.append(summary,pre,link);$("details").appendChild(detail);
+}
+
+function rerender()
+{
+	$("results").replaceChildren();$("details").replaceChildren();
+	for(const r of results) renderRow(r);
+}
+
+$("run").onclick = () =>
+{
+	if(busy)return;
+	const suite=$("suite").value;
+	const decimals=Number($("decimals").value),repeats=Number($("repeats").value),timeout=Number($("timeout").value);
+	for(const id of ["repeats","timeout",...(suite==="single"||suite==="series"?["rank"]:[]),...(suite==="series"?["count"]:[])])
+		if(!$(id).reportValidity())return;
+	let ranks;
+	if(suite==="quick")ranks=[1,100,1000,10000];
+	else if(suite==="full")ranks=[1,100,1000,10000,100000,1000000];
+	else
+	{
+		const rank=Number($("rank").value),count=suite==="series"?Number($("count").value):1;
+		if(rank+count-1>1000000){$("status").textContent="La série dépasse le rang maximal 1 000 000.";return;}
+		ranks=Array.from({length:count},(_,i)=>rank+i);
+	}
+	if(decimals===1000&&(ranks.length>1||ranks[0]>=10000)&&!confirm("Le calcul à 1000 décimales peut être très long. Lancer les essais ?"))return;
+	queue=[];
+	for(let run=1;run<=repeats;run++)for(const rank of ranks)queue.push({rank,decimals,run});
+	session={id:sessions.length+1,time:new Date().toISOString(),suite,ranks,decimals,repeats,timeout,residual:$("residual").checked,total:queue.length,status:"En cours"};
+	sessions.push(session);
+	started=performance.now();$("elapsed").textContent="";
+	setBusy(true);
+	ticker=setInterval(()=>{$("elapsed").textContent="Temps utilisateur : "+((performance.now()-started)/1000).toFixed(1)+" s";},500);
+	try
+	{
+		if(workerReady)
+		{
+			session.runtime={python:runtimeInfo.python,mpmath:runtimeInfo.mpmath,pyodide:"0.27.7",loadMs:0,packageMs:0,warm:true};
+			$("runtime").textContent="Python "+runtimeInfo.python+" · mpmath "+runtimeInfo.mpmath+" · moteur déjà initialisé.";
+			next();
+		}
+		else
+		{
+			$("status").textContent="Initialisation Pyodide et mpmath…";
+			worker=createWorker();
+			watch(180000,"Délai d'initialisation dépassé.");
+			worker.postMessage({type:"init"});
+		}
+	}
+	catch(e){finish("Erreur : "+e.message,true);}
+};
+$("stop").onclick=()=>{if(busy)finish("Interrompu. Résultats terminés conservés.",true);};
+$("reset").onclick=()=>{if(!busy){disposeWorker();$("runtime").textContent="Pyodide réinitialisé."; $("status").textContent="Prêt."; }};
+$("clear").onclick=()=>{if(!busy){results.length=0;sessions.length=0;rerender();$("elapsed").textContent="";setBusy(false);}};
+$("importRefs").onclick=()=>
+{
+	try
+	{
+		const refs=parseLMFDB($("refs").value);
+		lmfdbReferences={...lmfdbReferences,...refs};rerender();
+		$("refsStatus").textContent=Object.keys(lmfdbReferences).length+" référence(s) LMFDB saisie(s) ; résultats recalculés pour la comparaison uniquement.";
+	}
+	catch(e){$("refsStatus").textContent=e.message;}
+};
+$("clearRefs").onclick=()=>{lmfdbReferences={};$("refs").value="";rerender();$("refsStatus").textContent="Références LMFDB effacées."; };
+
+function download(ext,content,mime)
+{
+	const url=URL.createObjectURL(new Blob([content],{type:mime}));
+	const a=document.createElement("a");
+	a.href=url;a.download="ArithmeticBenchmark_Zeros_V0.5.0_"+new Date().toISOString().replace(/[:.]/g,"-")+"."+ext;
+	a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function csvCell(value)
+{
+	return '"'+String(value??"").replaceAll('"','""')+'"';
+}
+$("csv").onclick=()=>
+{
+	const lines=[fields.join(";"),...results.map(r=>fields.map(k=>csvCell(k.endsWith("Ms")?fmt(r[k]):r[k])).join(";"))];
+	download("csv","\uFEFF"+lines.join("\r\n")+"\r\n","text/csv;charset=utf-8");
+};
+$("txt").onclick=()=>
+{
+	let report="ArithmeticBenchmark Zeros V0.5.0\nNavigateur : "+navigator.userAgent+"\n";
+	report+=sessions.map(s=>"Session "+s.id+" : "+JSON.stringify(s)).join("\n")+"\n\n";
+	for(const r of results)report+=fields.map(k=>k+": "+(r[k]??"")).join("\n")+"\n\n";
+	download("txt",report,"text/plain;charset=utf-8");
+};
+
+	</script>
+</body>
+</html>
