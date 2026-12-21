@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArithmeticBenchmark — FLINT V0.6.0</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6fa;--card:#fff;--ink:#172133;--muted:#516178;--line:#cbd5e1;--accent:#165bb7;--good:#08734e;--error:#a41924}
+@media(prefers-color-scheme:dark){:root{--bg:#10151d;--card:#1b2532;--ink:#edf2fa;--muted:#b0bed0;--line:#445365;--accent:#77b1fc;--good:#66dcab;--error:#ff9b9c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1260px;margin:auto;padding:20px}h1{font-size:clamp(23px,3vw,32px);margin:0 0 4px}h2{font-size:19px;margin:0 0 12px}.muted{color:var(--muted)}p{margin:6px 0 12px}
+section{padding:18px;margin:16px 0;background:var(--card);border:1px solid var(--line);border-radius:11px}
+.line{display:flex;flex-wrap:wrap;align-items:end;gap:12px}.field{display:grid;gap:5px;flex:1;min-width:135px}.field label{font-size:14px;color:var(--muted)}.buttons{display:flex;gap:8px;flex-wrap:wrap}
+button,input,select{font:inherit;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);padding:10px 12px;min-height:44px}
+input,select{width:100%;min-width:0}button{font-weight:600;cursor:pointer}button.primary{background:#165bb7;color:#fff;border-color:#165bb7}button.stop{color:var(--error)}button:disabled{opacity:.5;cursor:default}
+.status{padding:13px;border-left:4px solid var(--accent);background:var(--bg);overflow-wrap:anywhere;margin-top:12px}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{padding:10px;text-align:right;border-bottom:1px solid var(--line)}th{font-size:13px;color:var(--muted)}th:first-child,td:first-child,th:last-child,td:last-child{text-align:left}.ok{color:var(--good);font-weight:700}.error{color:var(--error);font-weight:700}
+@media(max-width:600px){main{padding:12px}section{padding:13px}.field{min-width:125px}}
+</style>
+</head>
+<body><main>
+<header><h1>ArithmeticBenchmark — FLINT V0.6.0</h1><p class="muted" id="engine">Pyodide 0.27.7 • python-flint 0.6.0 • WebAssembly</p></header>
+<section>
+<h2>Campagnes</h2>
+<p class="muted">Premier chargement : paquet FLINT de 155 Mio, en plus de Pyodide. Connexion Wi-Fi recommandée. Les calculs tournent dans un Worker ; arrêt possible à tout moment.</p>
+<div class="buttons"><button class="primary" id="quick">Suite rapide</button><button id="complete">Suite complète</button><button id="challenge">Partition p(10⁹)</button><button class="stop" id="stop" disabled>Arrêter</button></div>
+<p class="muted">Rapide : références petites, p(10⁶) et Stirling (1000, 500). Complète : partitions jusqu'à 10⁷, Stirling 1 jusqu'à 5000, Stirling 2 jusqu'à 10000.</p>
+<div class="line">
+<div class="field"><label for="repeats">Essais</label><select id="repeats"><option>1</option><option>2</option><option>3</option></select></div>
+<div class="field"><label for="limit">Délai par calcul (s, 0 = illimité)</label><input id="limit" type="number" min="0" max="900" value="60"></div>
+<div class="field"><label for="loadLimit">Délai de chargement (s)</label><input id="loadLimit" type="number" min="30" max="900" value="300"></div>
+<div class="field"><label for="charge">Charge concurrente</label><select id="charge"><option value="Non renseignée">Non renseignée</option><option value="Factorizer actif">Factorizer actif</option><option value="Factorizer arrêté">Factorizer arrêté</option><option value="Tablette">Tablette</option></select></div>
+</div>
+<div class="status" id="status" role="status" aria-live="polite">Prêt.</div>
+</section>
+<section>
+<h2>Calcul individuel</h2>
+<div class="line"><div class="field"><label for="op">Fonction</label><select id="op"><option value="p">Partitions p(n)</option><option value="s1">Stirling 1 (signé)</option><option value="s2">Stirling 2</option></select></div>
+<div class="field"><label for="n">n</label><input id="n" type="number" min="0" step="1" value="1000"></div>
+<div class="field"><label for="k">k (Stirling)</label><input id="k" type="number" min="0" step="1" value="500"></div>
+<button id="run">Calculer</button></div>
+</section>
+<section><h2>Journal</h2>
+<div class="buttons"><button id="csv">Exporter CSV</button><button id="txt">Exporter TXT</button><button id="clear">Effacer</button></div>
+<p class="muted">Toutes les durées sont en millisecondes. Total : aller-retour Worker, contrôle SHA inclus ; initialisation séparée dans le TXT. Le signe ne compte pas comme un chiffre.</p>
+<div class="scroll"><table><thead><tr><th>Calcul</th><th>n</th><th>k</th><th>Essai</th><th>Chiffres</th><th>Calcul (ms)</th><th>Décimal (ms)</th><th>SHA (ms)</th><th>Worker (ms)</th><th>Total (ms)</th><th>Vérification</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+</main><script type="text/plain" id="worker-code">"use strict";
+const CDN = "https://cdn.jsdelivr.net/pyodide/v0.27.7/full/";
+let runtime = null;
+const PY = `
+import sys, time, hashlib, json
+import flint
+from flint import fmpz
+def info():
+    return dict(python=sys.version.split()[0], pythonFlint=flint.__version__)
+def calculate(op, n, k):
+    t = time.perf_counter()
+    if op == "p":
+        value = fmpz(n).partitions_p()
+    elif op == "s1":
+        value = fmpz.stirling_s1(n,k)
+    elif op == "s2":
+        value = fmpz.stirling_s2(n,k)
+    else:
+        raise ValueError("Fonction inconnue")
+    computed = time.perf_counter()
+    s = str(value)
+    converted = time.perf_counter()
+    digest = hashlib.sha256(s.encode("ascii")).hexdigest()
+    hashed = time.perf_counter()
+    return dict(digits=len(s.lstrip("-")), sign=-1 if s.startswith("-") else (0 if s=="0" else 1),
+                calcMs=1000*(computed-t), decimalMs=1000*(converted-computed), hashMs=1000*(hashed-converted),
+                sha=digest, first=s[:50], last=s[-50:])
+`;
+self.onmessage = async ({data}) =>
+{
+	try
+	{
+		if(data.type==="init")
+		{
+			if(!runtime)
+			{
+				const t = performance.now();
+				self.postMessage({type:"phase",message:"Chargement de Pyodide 0.27.7…"});
+				importScripts(CDN+"pyodide.js");
+				const python = await loadPyodide({indexURL:CDN});
+				const loaded = performance.now();
+				self.postMessage({type:"phase",message:"Chargement de python-flint 0.6.0 (155 Mio au premier téléchargement)…"});
+				await python.loadPackage("python-flint");
+				python.runPython(PY);
+				const info=JSON.parse(python.runPython("json.dumps(info())"));
+				if(info.pythonFlint!=="0.6.0") throw Error("Version python-flint inattendue");
+				runtime={python,info,loadMs:loaded-t,packageMs:performance.now()-loaded};
+				self.postMessage({type:"initialized",warm:false,loadMs:runtime.loadMs,packageMs:runtime.packageMs,...info});
+			}
+			else self.postMessage({type:"initialized",warm:true,loadMs:0,packageMs:0,...runtime.info});
+			return;
+		}
+		if(data.type!=="calculate" || !runtime) throw Error("Worker non initialisé");
+		const {op,n,k,token}=data;
+		if(!Number.isSafeInteger(n)||!Number.isSafeInteger(k)||n<0||k<0||!["p","s1","s2"].includes(op)||
+			(op==="p"?(n>1000000000||k!==0):(n>10000||k>n))) throw Error("Paramètres hors limites du prototype");
+		const t=performance.now();
+		const result=JSON.parse(runtime.python.runPython("json.dumps(calculate("+JSON.stringify(op)+","+n+","+k+"))"));
+		result.workerMs=performance.now()-t;
+		self.postMessage({type:"result",token,op,n,k,...result});
+	}
+	catch(error)
+	{
+		self.postMessage({type:"error",message:String(error)});
+	}
+};
+</script>
+<script>"use strict";
+const $=id=>document.getElementById(id);
+const VERSION="V0.6.0";
+const labels={p:"Partitions",s1:"Stirling 1 (signé)",s2:"Stirling 2"};
+// References generated independently of python-flint: small exact values, GMP-WASM custom
+// arithmetic (Euler recurrence / Stirling recurrence / inclusion-exclusion), SymPy partitions.
+const references={
+	"p:100:0":[9,"50de17d47bcec0fd9e0d09e3da44e19da40faf789eb1dcb1db0b09c8689c3442"],
+	"p:10000:0":[107,"dd36734ae35486361c5cf72cfb3eb560458caee569166d08aad063efb7d4974c"],
+	"p:50000:0":[244,"ca8d868965abebb64998b43e3dd6ea034a449324d3f593eb9e51d0dcd63ecc53"],
+	"p:100000:0":[347,"4a292da494a2b32e3d5cf970dff0657f23d7e67d8530675af2a906c7f778ce67"],
+	"p:1000000:0":[1108,"0221606b29163a15371e08e5df2ded103e5fad0379234ef8394b7ca8dcd7bc83"],
+	"p:10000000:0":[3515,"bd0f36015d07c1fbc497c4019d5c9d56ed909803335bbb7ac9bf5c16880be502"],
+	"p:1000000000:0":[35219,"1c9d74a16b3920880c005bb89022b7b8a11b88142cb6acfe3a30c60183a0998e"],
+	"s1:10:5":[6,"e3af2d9ad6da74fa62ede165f090397923d554a8e23ff4eaaa6ce5736a30e830"],
+	"s2:10:5":[5,"1d25f2c1fc860cc9ef32168639d23e771bc39dbda32ce858f5eabaa1b3abb20e"],
+	"s1:1000:500":[1627,"7aa3793edf2541be4fd9d87ca8b6680955908481823abcdc825d8b6ceae43cac"],
+	"s1:3000:1500":[5599,"8c66dfe11aa8146e4d76299bfaf4054f11c2acefbdeebdb270a8bdb220e2a798"],
+	"s1:5000:2500":[9888,"3b79ad538f175470028177b618ba9f454f0821be3cfbe85850fbb7bbbc0226ea"],
+	"s2:1000:500":[1527,"cb0fbc19573e5433dc6387059ecc287760a8e75607c367903bbb8714610cb87a"],
+	"s2:5000:2500":[9384,"920fb30f0eb419579460ea7bd9b6818c2c96cc3628e889947a121f6d74bb2371"],
+	"s2:10000:5000":[20275,"4476e4a2fcb8584618a52e74f7233d23576cb8c0f448895345f455fb5a5c41e3"]
+};
+const suites={
+	quick:[["p",100,0],["s1",10,5],["s2",10,5],["p",10000,0],["p",100000,0],["p",1000000,0],["s1",1000,500],["s2",1000,500]],
+	complete:[["p",10000,0],["p",100000,0],["p",1000000,0],["p",10000000,0],["s1",1000,500],["s1",3000,1500],["s1",5000,2500],["s2",1000,500],["s2",5000,2500],["s2",10000,5000]],
+	challenge:[["p",1000000000,0]]
+};
+function verification(r)
+{
+	const ref=references[[r.op,r.n,r.k].join(":")];
+	return !ref?"NON RÉFÉRENCÉ":r.digits===ref[0]&&r.sha===ref[1]?"OK SHA-256":"ÉCHEC";
+}
+let worker=null,busy=false,epoch=0,timer=null,rows=[],sessions=[],active=null,queue=[],started=0,token=0;
+function fmt(x){return Number(x).toFixed(3)}
+function status(s){$("status").textContent=s}
+function controls()
+{
+	for(const id of ["quick","complete","challenge","run","op","n","k","repeats","limit","loadLimit","charge","clear"]) $(id).disabled=busy;
+	$("stop").disabled=!busy;
+	$("csv").disabled=rows.length===0;
+	$("txt").disabled=sessions.length===0;
+	if(!busy) $("k").disabled=$("op").value==="p";
+}
+function stopTimer(){if(timer!==null){clearTimeout(timer);timer=null}}
+function finish(message,reset)
+{
+	stopTimer();
+	if(active){active.end=new Date().toISOString();active.elapsedMs=performance.now()-active.startMs;active.status=message;active=null}
+	if(reset&&worker){worker.terminate();worker=null;epoch++}
+	busy=false;queue=[];status(message);controls();
+}
+function createWorker()
+{
+	const url=URL.createObjectURL(new Blob([$("worker-code").textContent],{type:"text/javascript"}));
+	const w=new Worker(url); URL.revokeObjectURL(url);
+	const e=++epoch;
+	w.onmessage=({data})=>{if(e===epoch&&busy)onMessage(data)};
+	w.onerror=event=>{if(e===epoch&&busy)finish("Erreur Worker : "+event.message,true)};
+	return w;
+}
+function start(tests)
+{
+	if(busy)return;
+	const repeats=Number($("repeats").value), limit=Number($("limit").value), loadLimit=Number($("loadLimit").value);
+	if(!Number.isSafeInteger(repeats)||repeats<1||repeats>3||!Number.isFinite(limit)||limit<0||limit>900||!Number.isFinite(loadLimit)||loadLimit<30||loadLimit>900)
+		{status("Paramètres de session invalides.");return}
+	queue=[];
+	for(let trial=1;trial<=repeats;trial++) for(const [op,n,k] of tests) queue.push({op,n,k,trial});
+	active={session:sessions.length+1,start:new Date().toISOString(),startMs:performance.now(),charge:$("charge").value,limit,loadLimit,count:queue.length,status:"En cours"};
+	sessions.push(active);busy=true;controls();
+	try{
+		if(!worker)worker=createWorker();
+		status("Initialisation…");
+		timer=setTimeout(()=>finish("Initialisation interrompue (délai dépassé).",true),loadLimit*1000);
+		worker.postMessage({type:"init"});
+	}catch(error){finish("Erreur : "+error.message,true)}
+}
+function next()
+{
+	stopTimer();
+	if(!queue.length){finish("Session terminée.",false);return}
+	const q=queue.shift();
+	active.current=q;
+	status(labels[q.op]+" ("+q.n+(q.op==="p"?"":", "+q.k)+") — essai "+q.trial+" — "+(active.count-queue.length)+"/"+active.count);
+	started=performance.now();
+	if(active.limit>0)timer=setTimeout(()=>finish("Calcul interrompu (délai dépassé).",true),active.limit*1000);
+	worker.postMessage({type:"calculate",op:q.op,n:q.n,k:q.k,token:++token});
+}
+function onMessage(d)
+{
+	if(d.type==="phase"){status(d.message);return}
+	if(d.type==="error"){finish("Erreur : "+d.message,true);return}
+	if(d.type==="initialized"){
+		stopTimer();active.init={warm:d.warm,loadMs:d.loadMs,packageMs:d.packageMs,python:d.python,pythonFlint:d.pythonFlint};
+		$("engine").textContent="Pyodide 0.27.7 • Python "+d.python+" • python-flint "+d.pythonFlint;
+		next();return;
+	}
+	if(d.type!=="result"||d.token!==token)return;
+	stopTimer();
+	const q=active.current;
+	const r={...d,session:active.session,trial:q.trial,totalMs:performance.now()-started,check:verification(d)};
+	rows.push(r);renderRow(r);controls();
+	if(r.check==="ÉCHEC"){finish("Échec du contrôle SHA-256 : session arrêtée.",true);return}
+	setTimeout(()=>{if(busy&&active&&active.session===r.session)next()},0);
+}
+function renderRow(r)
+{
+	const tr=document.createElement("tr");
+	for(const value of [labels[r.op],r.n,r.op==="p"?"—":r.k,r.trial,r.digits,fmt(r.calcMs),fmt(r.decimalMs),fmt(r.hashMs),fmt(r.workerMs),fmt(r.totalMs),r.check]){
+		const td=document.createElement("td");td.textContent=value;tr.append(td)
+	}
+	tr.lastChild.className=r.check==="OK SHA-256"?"ok":r.check==="ÉCHEC"?"error":"";
+	$("rows").append(tr);
+}
+const cols=["session","op","n","k","trial","digits","sign","calcMs","decimalMs","hashMs","workerMs","totalMs","check","sha","first","last"];
+function csv()
+{
+	return [cols.join(";"),...rows.map(r=>cols.map(c=>typeof r[c]==="number"&&c.endsWith("Ms")?fmt(r[c]):String(r[c]??"")).join(";"))].join("\r\n")+"\r\n";
+}
+function txt()
+{
+	return ["ArithmeticBenchmark FLINT "+VERSION,new Date().toISOString(),navigator.userAgent,"Pyodide 0.27.7 / python-flint 0.6.0","Init séparée ; total = aller-retour du Worker incluant SHA-256 ; chiffres hors signe.","Sessions :",...sessions.map(s=>JSON.stringify({...s,startMs:undefined,current:s.current})), "",csv()].join("\r\n");
+}
+function save(ext,content)
+{
+	const a=document.createElement("a");
+	const url=URL.createObjectURL(new Blob([content],{type:"text/plain;charset=utf-8"}));
+	a.href=url;a.download="ArithmeticBenchmark_Flint_"+VERSION+"_"+new Date().toISOString().replaceAll(":","-").replaceAll(".","-")+"."+ext;
+	document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+for(const id of ["quick","complete","challenge"]) $(id).onclick=()=>start(suites[id]);
+$("op").onchange=controls;
+$("run").onclick=()=>{
+	const op=$("op").value,rawN=$("n").value,rawK=$("k").value;
+	const n=Number(rawN),k=op==="p"?0:Number(rawK);
+	if(!rawN.trim()||(op!=="p"&&!rawK.trim())||!Number.isSafeInteger(n)||!Number.isSafeInteger(k)||n<0||k<0||(op==="p"?n>1000000000:n>10000||k>n))
+		{status("Indice hors limites (p : 0–10⁹ ; Stirling : 0 ≤ k ≤ n ≤ 10 000).");return}
+	start([[op,n,k]]);
+};
+$("stop").onclick=()=>finish("Interruption demandée ; résultats terminés conservés.",true);
+$("csv").onclick=()=>save("csv",csv());
+$("txt").onclick=()=>save("txt",txt());
+$("clear").onclick=()=>{rows=[];sessions=[];$("rows").replaceChildren();status("Journal effacé.");controls()};
+controls();
+</script></body></html>
